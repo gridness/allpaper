@@ -7,20 +7,6 @@ import Foundation
 
 @main
 struct AllpaperCLI {
-    private static let help = """
-        Usage: allpaper <command>
-
-          start                       Launch the menu bar app
-          set <file>                  Set a local GIF, MP4, or MOV wallpaper and launch if needed
-          lock-screen on|off|status   Animate the macOS 26 or 27 lock screen
-          pause                       Pause the current wallpaper
-          resume                      Resume the current wallpaper
-          clear                       Show the system wallpaper
-          status                      Show the app and playback status
-          quit                        Quit the menu bar app
-          --version                   Show the Allpaper version
-        """
-
     @MainActor
     static func main() async {
         do {
@@ -33,24 +19,38 @@ struct AllpaperCLI {
 
     @MainActor
     private static func run(_ arguments: [String]) async throws {
-        guard let command = arguments.first, !["-h", "--help", "help"].contains(command) else {
-            print(help)
+        guard let name = arguments.first else {
+            print(CLICommand.usage)
             return
         }
+        guard let command = CLICommand(rawValue: name) else { throw CLIError.usage }
 
-        if command == "--version", arguments.count == 1 {
+        switch command {
+        case .help, .shortHelp, .longHelp:
+            print(CLICommand.usage)
+            return
+        case .version:
+            guard arguments.count == 1 else { throw CLIError.usage }
             let bundle = Bundle(url: try appURL())
             print(bundle?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development")
             return
-        }
-
-        if command == "start", arguments.count == 1 {
+        case .start:
+            guard arguments.count == 1 else { throw CLIError.usage }
             try await start()
             print("Allpaper is running.")
             return
+        case .completions:
+            // ASVS 2.2.1. Select a fixed shell script by name.
+            guard arguments.count == 2, let shell = ShellCompletion(rawValue: arguments[1]) else {
+                throw CLIError.message("Run allpaper completions <bash|zsh|fish>.")
+            }
+            print(shell.script)
+            return
+        default:
+            break
         }
 
-        let request = try request(for: arguments)
+        let request = try request(for: command, arguments: arguments.dropFirst())
         let reply: Reply
         do {
             reply = try ControlClient.send(request)
@@ -67,23 +67,20 @@ struct AllpaperCLI {
         print(reply.message)
     }
 
-    private static func request(for arguments: [String]) throws -> Request {
+    private static func request(for command: CLICommand, arguments: ArraySlice<String>) throws -> Request {
         // ASVS 2.2.1. Only named lock-screen commands can reach the control socket.
-        switch arguments {
-        case ["lock-screen", "on"]: return Request(.lockScreenOn)
-        case ["lock-screen", "off"]: return Request(.lockScreenOff)
-        case ["lock-screen", "status"]: return Request(.lockScreenStatus)
-        default: break
+        if command == .lockScreen, arguments.count == 1,
+           let value = arguments.first, let mode = LockScreenMode(rawValue: value) {
+            return Request(mode.action)
         }
-        if arguments.count == 2, arguments[0] == "set" {
-            let path = (arguments[1] as NSString).expandingTildeInPath
+        if command == .set, arguments.count == 1, let file = arguments.first {
+            let path = (file as NSString).expandingTildeInPath
             return Request(.set, path: URL(fileURLWithPath: path).standardizedFileURL.path)
         }
-        if arguments.count == 1, let action = Action(rawValue: arguments[0]),
-           [.pause, .resume, .clear, .status, .quit].contains(action) {
+        if arguments.isEmpty, let action = command.action {
             return Request(action)
         }
-        throw CLIError.message("Unknown command or wrong number of arguments. Run allpaper --help.")
+        throw CLIError.usage
     }
 
     @MainActor
@@ -131,9 +128,13 @@ struct AllpaperCLI {
 }
 
 private enum CLIError: LocalizedError {
+    case usage
     case message(String)
 
     var errorDescription: String? {
-        switch self { case let .message(text): text }
+        switch self {
+        case .usage: "Unknown command or wrong number of arguments. Run allpaper --help."
+        case let .message(text): text
+        }
     }
 }

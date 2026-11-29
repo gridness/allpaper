@@ -5,7 +5,7 @@ Allpaper plays a local GIF, MP4, or MOV behind your macOS desktop icons. It runs
 ## Install
 
 ```sh
-brew install gridness/tap/allpaper
+brew install gridness/oosama/allpaper
 allpaper start
 ```
 
@@ -27,6 +27,8 @@ allpaper quit
 ```
 
 `set` launches Allpaper if needed. `clear` restores the system wallpaper and forgets the selection. The menu and CLI control the same app, so changes made in either are reflected in both.
+
+Homebrew generates and installs Tab completions for Bash, Zsh, and Fish. To generate a script for a manual installation, run `allpaper completions bash`, `allpaper completions zsh`, or `allpaper completions fish`.
 
 ## Lock screen
 
