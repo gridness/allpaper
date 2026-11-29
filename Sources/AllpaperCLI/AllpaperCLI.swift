@@ -10,14 +10,15 @@ struct AllpaperCLI {
     private static let help = """
         Usage: allpaper <command>
 
-          start           Launch the menu bar app
-          set <file>      Set a local GIF, MP4, or MOV wallpaper and launch if needed
-          pause           Pause the current wallpaper
-          resume          Resume the current wallpaper
-          clear           Show the system wallpaper
-          status          Show the app and playback status
-          quit            Quit the menu bar app
-          --version       Show the Allpaper version
+          start                       Launch the menu bar app
+          set <file>                  Set a local GIF, MP4, or MOV wallpaper and launch if needed
+          lock-screen on|off|status   Animate the macOS 26 or 27 lock screen
+          pause                       Pause the current wallpaper
+          resume                      Resume the current wallpaper
+          clear                       Show the system wallpaper
+          status                      Show the app and playback status
+          quit                        Quit the menu bar app
+          --version                   Show the Allpaper version
         """
 
     @MainActor
@@ -49,28 +50,40 @@ struct AllpaperCLI {
             return
         }
 
-        guard let action = Action(rawValue: command), arguments.count == (action == .set ? 2 : 1) else {
-            throw CLIError.message("Unknown command or wrong number of arguments. Run allpaper --help.")
-        }
-
-        let path = action == .set
-            ? URL(fileURLWithPath: (arguments[1] as NSString).expandingTildeInPath).standardizedFileURL.path
-            : nil
-        let request = Request(action, path: path)
+        let request = try request(for: arguments)
         let reply: Reply
         do {
             reply = try ControlClient.send(request)
         } catch ControlError.notRunning {
-            if action == .status || action == .quit {
+            if [.status, .quit, .lockScreenStatus].contains(request.action) {
                 print("Allpaper is stopped.")
                 return
             }
-            guard action == .set else { throw ControlError.notRunning }
+            guard request.action.startsApp else { throw ControlError.notRunning }
             try await start()
             reply = try ControlClient.send(request)
         }
         if !reply.success { throw CLIError.message(reply.message) }
         print(reply.message)
+    }
+
+    private static func request(for arguments: [String]) throws -> Request {
+        // ASVS 2.2.1. Only named lock-screen commands can reach the control socket.
+        switch arguments {
+        case ["lock-screen", "on"]: return Request(.lockScreenOn)
+        case ["lock-screen", "off"]: return Request(.lockScreenOff)
+        case ["lock-screen", "status"]: return Request(.lockScreenStatus)
+        default: break
+        }
+        if arguments.count == 2, arguments[0] == "set" {
+            let path = (arguments[1] as NSString).expandingTildeInPath
+            return Request(.set, path: URL(fileURLWithPath: path).standardizedFileURL.path)
+        }
+        if arguments.count == 1, let action = Action(rawValue: arguments[0]),
+           [.pause, .resume, .clear, .status, .quit].contains(action) {
+            return Request(action)
+        }
+        throw CLIError.message("Unknown command or wrong number of arguments. Run allpaper --help.")
     }
 
     @MainActor

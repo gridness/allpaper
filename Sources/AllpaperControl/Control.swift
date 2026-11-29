@@ -5,6 +5,13 @@ import Foundation
 
 public enum Action: String, Codable, Sendable, CaseIterable {
     case set, pause, resume, clear, status, quit
+    case lockScreenOn = "lock-screen-on"
+    case lockScreenOff = "lock-screen-off"
+    case lockScreenStatus = "lock-screen-status"
+
+    public var startsApp: Bool {
+        self == .set || self == .lockScreenOn || self == .lockScreenOff
+    }
 }
 
 public struct Request: Codable, Sendable {

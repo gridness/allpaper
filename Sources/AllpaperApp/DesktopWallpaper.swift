@@ -8,7 +8,7 @@ import QuartzCore
 @MainActor
 final class DesktopWallpaper: NSObject, NSWindowDelegate {
     private var surfaces: [CGDirectDisplayID: Surface] = [:]
-    private var media: Media?
+    private(set) var media: Media?
     private var gif: GIFPlayback?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var displayAwake = true

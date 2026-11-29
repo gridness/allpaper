@@ -19,16 +19,21 @@ struct AllpaperApp {
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let wallpaper = DesktopWallpaper()
+    private let lockScreen = LockScreenWallpaper()
     private let preferences = UserDefaults.standard
     private let pathKey = "wallpaperPath"
     private let pauseKey = "wallpaperPaused"
+    private let lockScreenKey = "lockScreenEnabled"
     private var selection: URL?
     private var changeID = 0
     private var server: ControlServer?
     private var statusItem: NSStatusItem?
     private var pauseItem: NSMenuItem?
     private var clearItem: NSMenuItem?
+    private var lockScreenItem: NSMenuItem?
     private var openPanel: NSOpenPanel?
+
+    private var lockScreenEnabled: Bool { preferences.bool(forKey: lockScreenKey) }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         wallpaper.startObserving()
@@ -51,8 +56,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        installMenu()
+        perform { try lockScreen.recover() }
         wallpaper.paused = preferences.bool(forKey: pauseKey)
+        lockScreen.statusDidChange = { [weak self] in self?.updateMenu() }
+        installMenu()
         if let path = preferences.string(forKey: pathKey) {
             let change = changeID
             Task { [weak self] in
@@ -67,6 +74,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         wallpaper.shutDown()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        do {
+            try lockScreen.stop()
+            return .terminateNow
+        } catch {
+            showError(error.localizedDescription)
+            return .terminateCancel
+        }
+    }
+
     private func installMenu() {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = status.button {
@@ -79,9 +96,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.autoenablesItems = false
         let choose = NSMenuItem(title: "Choose Wallpaper…", action: #selector(chooseWallpaper), keyEquivalent: "")
         let pause = NSMenuItem(title: "Pause", action: #selector(togglePause), keyEquivalent: "")
-        let clear = NSMenuItem(title: "Use System Wallpaper", action: #selector(clearWallpaper), keyEquivalent: "")
+        let lock = NSMenuItem(title: "Animate on Lock Screen", action: #selector(toggleLockScreen), keyEquivalent: "")
+        let clear = NSMenuItem(title: "Use System Wallpaper", action: #selector(clearFromMenu), keyEquivalent: "")
         let quit = NSMenuItem(title: "Quit Allpaper", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        for item in [choose, pause, clear] {
+        for item in [choose, pause, lock, clear] {
             item.target = self
             menu.addItem(item)
         }
@@ -91,6 +109,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         status.menu = menu
         statusItem = status
         pauseItem = pause
+        lockScreenItem = lock
         clearItem = clear
         updateMenu()
     }
@@ -99,6 +118,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         pauseItem?.title = wallpaper.paused ? "Resume" : "Pause"
         pauseItem?.isEnabled = selection != nil
         clearItem?.isEnabled = selection != nil
+        lockScreenItem?.state = lockScreenEnabled ? .on : .off
+        lockScreenItem?.isEnabled = LockScreenWallpaper.supported
+        lockScreenItem?.toolTip = lockScreenStatus
     }
 
     @objc private func chooseWallpaper() {
@@ -131,20 +153,49 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func togglePause() { setPaused(!wallpaper.paused) }
+    @objc private func togglePause() { perform { try setPaused(!wallpaper.paused) } }
 
-    private func setPaused(_ paused: Bool) {
+    @objc private func toggleLockScreen() { perform { try setLockScreen(!lockScreenEnabled) } }
+
+    @objc private func clearFromMenu() { perform { try clearWallpaper() } }
+
+    private func setPaused(_ paused: Bool) throws {
+        guard paused != wallpaper.paused else { return }
+        if paused { try lockScreen.stop() }
         wallpaper.paused = paused
         preferences.set(paused, forKey: pauseKey)
+        if !paused { startLockScreenIfNeeded() }
         updateMenu()
     }
 
-    @objc private func clearWallpaper() {
+    private func setLockScreen(_ enabled: Bool) throws {
+        guard LockScreenWallpaper.supported else { throw LockScreenError.unsupported }
+        if enabled, lockScreenEnabled, lockScreen.isPreparingOrApplied { return }
+        try lockScreen.stop()
+        preferences.set(enabled, forKey: lockScreenKey)
+        if enabled { startLockScreenIfNeeded() }
+        updateMenu()
+    }
+
+    private func startLockScreenIfNeeded() {
+        if lockScreenEnabled, !wallpaper.paused, let media = wallpaper.media {
+            lockScreen.start(media)
+        }
+    }
+
+    private var lockScreenStatus: String {
+        guard LockScreenWallpaper.supported else { return LockScreenError.unsupported.localizedDescription }
+        return lockScreenEnabled ? "Lock screen is on. \(lockScreen.status)" : "Lock screen is off."
+    }
+
+    private func clearWallpaper() throws {
         changeID += 1
+        try lockScreen.stop()
         wallpaper.setMedia(nil)
         selection = nil
         preferences.removeObject(forKey: pathKey)
-        setPaused(false)
+        try setPaused(false)
+        updateMenu()
     }
 
     private func setWallpaper(_ url: URL) async throws {
@@ -152,9 +203,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let change = changeID
         let media = try await Media.load(url)
         guard change == changeID else { throw CancellationError() }
+        try lockScreen.stop()
         wallpaper.setMedia(media)
         selection = url
         preferences.set(url.path, forKey: pathKey)
+        startLockScreenIfNeeded()
         updateMenu()
     }
 
@@ -176,17 +229,41 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         case .pause, .resume:
             guard selection != nil else { return Reply("No wallpaper selected.", success: false) }
             let paused = request.action == .pause
-            setPaused(paused)
-            return Reply(paused ? "Wallpaper paused." : "Wallpaper resumed.")
+            return performCommand(paused ? "Wallpaper paused." : "Wallpaper resumed.") {
+                try setPaused(paused)
+            }
         case .clear:
-            clearWallpaper()
-            return Reply("Using the system wallpaper.")
+            return performCommand("Using the system wallpaper.") { try clearWallpaper() }
         case .status:
-            guard let selection else { return Reply("Allpaper is running with the system wallpaper.") }
+            guard let selection else {
+                return Reply("Allpaper is running with the system wallpaper.\n\(lockScreenStatus)")
+            }
             let state = wallpaper.paused ? "Paused" : (wallpaper.isPlaying ? "Playing" : "Idle")
-            return Reply("\(state)\n\(selection.path)")
+            return Reply("\(state)\n\(selection.path)\n\(lockScreenStatus)")
+        case .lockScreenOn, .lockScreenOff:
+            do {
+                try setLockScreen(request.action == .lockScreenOn)
+                return Reply(lockScreenStatus)
+            } catch {
+                return Reply(error.localizedDescription, success: false)
+            }
+        case .lockScreenStatus:
+            return Reply(lockScreenStatus)
         case .quit:
-            return Reply("Allpaper is quitting.")
+            return performCommand("Allpaper is quitting.") { try lockScreen.stop() }
+        }
+    }
+
+    private func perform(_ action: () throws -> Void) {
+        do { try action() } catch { showError(error.localizedDescription) }
+    }
+
+    private func performCommand(_ message: String, _ action: () throws -> Void) -> Reply {
+        do {
+            try action()
+            return Reply(message)
+        } catch {
+            return Reply(error.localizedDescription, success: false)
         }
     }
 
