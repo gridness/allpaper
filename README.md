@@ -1,6 +1,6 @@
 # Allpaper
 
-Allpaper plays a local GIF, MP4, or MOV behind your macOS desktop icons. It runs in the menu bar and can also be controlled from a terminal. Requires macOS 13 or later.
+Allpaper plays a local GIF, MP4, or MOV behind your macOS desktop icons. It runs in the menu bar and can also be controlled from a terminal. Requires an Apple Silicon Mac running macOS 13 or later.
 
 ## Install
 
@@ -34,7 +34,7 @@ On macOS 26 and 27, turn on **Animate on Lock Screen** in the menu bar or run `a
 
 The lock screen uses up to the first 60 seconds at 30 fps. macOS controls when the animation starts and stops. Allpaper restores the previous system wallpaper when you turn off the toggle, pause, clear the selection, or quit. The toggle is remembered across launches.
 
-Lock-screen playback uses macOS's internal Aerial wallpaper format and may need an update after a macOS upgrade. On macOS 27, it requires hardware HEVC encoding with temporal layers. Desktop playback is available on macOS 13 and later.
+Lock-screen playback uses macOS's internal Aerial wallpaper format and may need an update after a macOS upgrade. On macOS 27, it requires hardware HEVC encoding with temporal layers.
 
 ## Playback
 

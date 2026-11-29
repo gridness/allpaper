@@ -3,6 +3,7 @@
 
 import argparse
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -12,6 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def build(output):
+    if platform.machine() != "arm64":
+        raise SystemExit("Build Allpaper in a native arm64 shell on an Apple Silicon Mac.")
     output.mkdir(parents=True, exist_ok=True)
     # ASVS 5.3.2. Bundle paths use fixed names inside a generated build directory.
     with TemporaryDirectory(prefix="allpaper-build-", dir=output) as staging:
@@ -19,6 +22,7 @@ def build(output):
         # ASVS 1.2.5. Pass paths as arguments without evaluating shell code.
         swift_build = [
             "/usr/bin/xcrun", "swift", "build", "--configuration", "release",
+            "--arch", "arm64",
             "--build-system", "native", "--scratch-path", str(staging / "swift"),
             "--disable-sandbox", "-Xswiftc", "-gnone",
         ]

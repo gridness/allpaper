@@ -3,6 +3,10 @@
 import Darwin
 import Foundation
 
+#if !arch(arm64)
+#error("Allpaper requires Apple Silicon.")
+#endif
+
 public enum Action: String, Codable, Sendable, CaseIterable {
     case set, pause, resume, clear, status, quit
     case lockScreenOn = "lock-screen-on"
