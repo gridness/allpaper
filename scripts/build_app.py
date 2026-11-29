@@ -4,12 +4,64 @@
 import argparse
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def build_wallpaper_extension(bundle, staging):
+    sdk_version = subprocess.check_output(
+        ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True,
+    ).strip()
+    if int(sdk_version.split(".")[0]) < 26:
+        return
+
+    source = ROOT / "Sources" / "AllpaperWallpaperExtension"
+    shared = ROOT / "Sources" / "AllpaperApp"
+    name = "AllpaperWallpaperExtension"
+    extension = bundle / "Contents" / "Extensions" / f"{name}.appex"
+    macos = extension / "Contents" / "MacOS"
+    macos.mkdir(parents=True)
+    subprocess.run([
+        "/usr/bin/xcrun", "--sdk", "macosx", "swiftc",
+        "-O", "-gnone", "-parse-as-library", "-application-extension",
+        "-target", "arm64-apple-macosx26.0",
+        "-module-cache-path", str(staging / "extension-modules"),
+        "-module-name", name, "-import-objc-header", str(source / "WallpaperBridge.h"),
+        # Use the system extension entry point to initialize ExtensionFoundation
+        # before it calls the Swift AppExtension entry point.
+        "-Xlinker", "-e", "-Xlinker", "_NSExtensionMain",
+        str(source / "WallpaperExtension.swift"), str(source / "WallpaperPlayback.swift"),
+        str(shared / "NativeWallpaperFiles.swift"), str(shared / "Media.swift"), str(shared / "GIFPlayback.swift"),
+        "-o", str(macos / name),
+    ], check=True)
+
+    app_info = plistlib.loads((ROOT / "Info.plist").read_bytes())
+    (macos.parent / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleExecutable": name,
+        "CFBundleIdentifier": "com.gridness.allpaper.wallpaper",
+        "CFBundleName": "Allpaper Wallpaper",
+        "CFBundlePackageType": "XPC!",
+        "CFBundleSupportedPlatforms": ["MacOSX"],
+        "CFBundleShortVersionString": app_info["CFBundleShortVersionString"],
+        "CFBundleVersion": app_info["CFBundleVersion"],
+        "LSMinimumSystemVersion": "26.0",
+        "EXAppExtensionAttributes": {"EXExtensionPointIdentifier": "com.apple.wallpaper"},
+    }))
+    entitlements = staging / "WallpaperExtension.entitlements"
+    entitlements.write_bytes(plistlib.dumps({
+        "com.apple.security.app-sandbox": True,
+        "com.apple.security.temporary-exception.files.home-relative-path.read-only": [
+            "/Library/Application Support/com.gridness.allpaper/NativeWallpaper/",
+        ],
+    }))
+    subprocess.run([
+        "/usr/bin/codesign", "--force", "--sign", "-", "--entitlements", str(entitlements), extension,
+    ], check=True)
 
 
 def build(output):
@@ -39,6 +91,7 @@ def build(output):
             executable = macos / name
             shutil.copy2(binaries / name, executable)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", executable], check=True)
+        build_wallpaper_extension(bundle, staging)
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", bundle], check=True)
 
         destination = output / bundle.name

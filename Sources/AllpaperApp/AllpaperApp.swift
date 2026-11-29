@@ -58,7 +58,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
         perform { try lockScreen.recover() }
         wallpaper.paused = preferences.bool(forKey: pauseKey)
-        lockScreen.statusDidChange = { [weak self] in self?.updateMenu() }
+        lockScreen.statusDidChange = { [weak self] in
+            guard let self else { return }
+            wallpaper.useNativeRenderer(lockScreen.active)
+            updateMenu()
+        }
         installMenu()
         if let path = preferences.string(forKey: pathKey) {
             let change = changeID
@@ -178,8 +182,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startLockScreenIfNeeded() {
-        if lockScreenEnabled, !wallpaper.paused, let media = wallpaper.media {
-            lockScreen.start(media)
+        if lockScreenEnabled, !wallpaper.paused, let selection {
+            lockScreen.start(selection)
         }
     }
 
@@ -238,7 +242,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let selection else {
                 return Reply("Allpaper is running with the system wallpaper.\n\(lockScreenStatus)")
             }
-            let state = wallpaper.paused ? "Paused" : (wallpaper.isPlaying ? "Playing" : "Idle")
+            let state = wallpaper.paused ? "Paused" : (wallpaper.isPlaying || lockScreen.active ? "Playing" : "Idle")
             return Reply("\(state)\n\(selection.path)\n\(lockScreenStatus)")
         case .lockScreenOn, .lockScreenOff:
             do {

@@ -8,12 +8,13 @@ import QuartzCore
 @MainActor
 final class DesktopWallpaper: NSObject, NSWindowDelegate {
     private var surfaces: [CGDirectDisplayID: Surface] = [:]
-    private(set) var media: Media?
+    private var media: Media?
     private var gif: GIFPlayback?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var displayAwake = true
     private var systemAwake = true
     private var sessionActive = true
+    private var usesNativeRenderer = false
 
     var paused = false {
         didSet { updatePlayback() }
@@ -68,8 +69,20 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
         for surface in oldSurfaces.values { surface.remove() }
     }
 
+    func useNativeRenderer(_ enabled: Bool) {
+        guard usesNativeRenderer != enabled else { return }
+        usesNativeRenderer = enabled
+        if enabled {
+            for surface in surfaces.values { surface.remove() }
+            surfaces.removeAll()
+            gif?.setPlaying(false)
+        } else {
+            reconcileDisplays()
+        }
+    }
+
     @objc private func reconcileDisplays() {
-        guard let media else { return }
+        guard !usesNativeRenderer, let media else { return }
         var updated: [CGDirectDisplayID: Surface] = [:]
         for screen in NSScreen.screens {
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber

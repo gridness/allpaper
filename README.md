@@ -32,23 +32,21 @@ Homebrew generates and installs Tab completions for Bash, Zsh, and Fish. To gene
 
 ## Lock screen
 
-On macOS 26 and 27, turn on **Animate on Lock Screen** in the menu bar or run `allpaper lock-screen on`. It is off by default. Allpaper creates a silent clip from your GIF, MP4, or MOV for the native macOS wallpaper player. Run `allpaper lock-screen status` to check whether preparation has finished. If macOS has yet to load its Aerial catalogue, open System Settings > Wallpaper and try again.
+On macOS 26 and 27, turn on **Animate on Lock Screen** in the menu bar or run `allpaper lock-screen on`. It is off by default. Allpaper's wallpaper extension uses one playback timeline for the desktop and lock screen so locking and unlocking can continue from the current frame. Run `allpaper lock-screen status` to check whether the renderer is ready.
 
-The lock screen uses up to the first 60 seconds at 30 fps. macOS controls when the animation starts and stops. Allpaper restores the previous system wallpaper when you turn off the toggle, pause, clear the selection, or quit. The toggle is remembered across launches.
-
-Lock-screen playback uses macOS's internal Aerial wallpaper format and may need an update after a macOS upgrade. On macOS 27, it requires hardware HEVC encoding with temporal layers.
+Allpaper restores the previous system wallpaper when you turn off the toggle, pause, clear the selection, or quit. The toggle is remembered across launches. The renderer uses macOS's wallpaper extension interface and may need an update after a macOS upgrade.
 
 ## Playback
 
 Videos play muted through AVFoundation at their source timing. GIF playback uses each frame's original delay and repeats indefinitely. Allpaper uses 100 ms when a GIF frame has no positive delay. Playback is limited by your display's refresh rate and the Mac's ability to decode and render the file.
 
-Allpaper suspends desktop playback during display sleep and inactive user sessions. It uses macOS window visibility to pause covered wallpaper windows and shares a single GIF decoder across displays.
+Allpaper pauses playback during display sleep. In desktop-only mode, it also pauses playback in inactive sessions and pauses covered wallpaper windows. Allpaper shares a single GIF decoder across displays.
 
-Allpaper reads local files in place. GIFs can be up to 128 MiB, 10,000 frames, and 16,777,216 pixels per frame.
+Allpaper reads local files in place in desktop mode. With lock-screen playback enabled, it stages a local copy for the wallpaper extension and removes the copy after restoring the previous wallpaper. GIFs can be up to 128 MiB, 10,000 frames, and 16,777,216 pixels per frame.
 
 ## Build from source
 
-Install Apple's Command Line Tools or Xcode with Swift 6, then run the following from the repository directory.
+Install Apple's Command Line Tools or Xcode with Swift 6, then run the following from the repository directory. Building the lock-screen extension requires the macOS 26 SDK or later.
 
 ```sh
 python3 scripts/build_app.py

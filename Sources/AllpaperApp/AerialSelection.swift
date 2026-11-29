@@ -3,16 +3,15 @@
 import Foundation
 
 enum LockScreenError: LocalizedError {
-    case unsupported, missingCatalogue, invalidCatalogue, invalidSelection, changed, encoding(String)
+    case unsupported, invalidCatalogue, invalidSelection, changed, rendererUnavailable
 
     var errorDescription: String? {
         switch self {
         case .unsupported: "Animated lock-screen wallpaper requires macOS 26 or 27."
-        case .missingCatalogue: "Open System Settings > Wallpaper so macOS can load its Aerial catalogue, then try again."
         case .invalidCatalogue: "Allpaper could not read the macOS Aerial catalogue."
         case .invalidSelection: "Allpaper could not read the macOS wallpaper selection."
         case .changed: "System wallpaper settings changed during the update. Try again."
-        case .encoding(let detail): "Could not prepare lock-screen wallpaper. \(detail)"
+        case .rendererUnavailable: "The native wallpaper renderer did not start. Allpaper restored your previous wallpaper."
         }
     }
 }
@@ -21,7 +20,7 @@ enum LockScreenError: LocalizedError {
 // and restore only wallpaper choices still pointing to Allpaper's asset.
 struct AerialSelection {
     typealias Plist = [String: Any]
-    private static let provider = "com.apple.wallpaper.choice.aerials"
+    static let aerialProvider = "com.apple.wallpaper.choice.aerials"
     private var root: Plist
 
     init(data: Data) throws {
@@ -31,13 +30,15 @@ struct AerialSelection {
         self.root = root
     }
 
-    mutating func apply(_ id: UUID) throws {
+    mutating func apply(_ id: UUID, provider: String) throws {
         let now = Date()
+        let configuration = provider == Self.aerialProvider
+            ? try Self.encode(["assetID": id.uuidString]) : Data(id.uuidString.utf8)
         let surface: Plist = [
             "Content": [
                 "Choices": [[
-                    "Provider": Self.provider,
-                    "Configuration": try Self.encode(["assetID": id.uuidString]),
+                    "Provider": provider,
+                    "Configuration": configuration,
                     "Files": [],
                 ]],
                 "EncodedOptionValues": try Self.encode(["values": [:] as Plist]),
@@ -56,12 +57,12 @@ struct AerialSelection {
         }
     }
 
-    mutating func restore(_ id: UUID, from original: Self) throws -> Bool {
+    mutating func restore(_ id: UUID, from original: Self, provider: String = aerialProvider) throws -> Bool {
         var restored = false
         for address in Self.addresses(in: root) {
             guard var state = Self.value(in: root, at: address) as? Plist,
                   let key = Self.surfaceKey(in: state),
-                  Self.assetID(in: state[key]) == id else { continue }
+                  Self.assetID(in: state[key], provider: provider) == id else { continue }
             // A display or Space can be created while Allpaper is active. Use the
             // previous system default when it had no previous selection of its own.
             guard let previous = original.previousSurface(at: address) else {
@@ -74,11 +75,11 @@ struct AerialSelection {
         return restored
     }
 
-    func selects(_ id: UUID) -> Bool {
+    func selects(_ id: UUID, provider: String = aerialProvider) -> Bool {
         Self.addresses(in: root).contains { address in
             guard let state = Self.value(in: root, at: address) as? Plist,
                   let key = Self.surfaceKey(in: state) else { return false }
-            return Self.assetID(in: state[key]) == id
+            return Self.assetID(in: state[key], provider: provider) == id
         }
     }
 
@@ -102,13 +103,14 @@ struct AerialSelection {
         }
     }
 
-    private static func assetID(in surface: Any?) -> UUID? {
+    private static func assetID(in surface: Any?, provider: String) -> UUID? {
         guard let content = (surface as? Plist)?["Content"] as? Plist,
               let choice = (content["Choices"] as? [Plist])?.first,
               choice["Provider"] as? String == provider,
-              let data = choice["Configuration"] as? Data,
-              let decoded = try? decode(data), let id = decoded["assetID"] as? String else { return nil }
-        return UUID(uuidString: id)
+              let data = choice["Configuration"] as? Data else { return nil }
+        let id = provider == aerialProvider
+            ? (try? decode(data))?["assetID"] as? String : String(data: data, encoding: .utf8)
+        return id.flatMap(UUID.init(uuidString:))
     }
 
     private static func addresses(in root: Plist) -> [[String]] {

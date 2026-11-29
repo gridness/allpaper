@@ -4,16 +4,18 @@ import Foundation
 
 @MainActor
 final class LockScreenWallpaper {
-    private let store = AerialStore()
+    private let store = NativeWallpaperStore()
     private var preparation: Task<Void, Never>?
     private var stagedID: UUID?
     private var failure: String?
-    private var active = false
+    private(set) var active = false
     var statusDidChange: (() -> Void)?
     var isPreparingOrApplied: Bool { preparation != nil || active }
 
     static var supported: Bool {
         [26, 27].contains(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+            && Bundle(url: Bundle.main.bundleURL.appendingPathComponent(NativeWallpaperStore.extensionPath))?
+                .bundleIdentifier == NativeWallpaperFiles.provider
     }
 
     var status: String {
@@ -23,36 +25,61 @@ final class LockScreenWallpaper {
     }
 
     func recover() throws {
-        guard Self.supported else { return }
+        guard #available(macOS 26, *) else { return }
+        let legacy = LegacyAerialStore()
+        try legacy.restore()
+        try legacy.removeAbandonedStaging()
         try store.restore()
-        try store.removeAbandonedStaging()
+        try store.removeAbandonedMedia()
     }
 
-    func start(_ media: Media) {
+    func start(_ url: URL) {
         guard Self.supported else { return }
         let id = UUID()
         stagedID = id
         failure = nil
-        let directory = store.stagingDirectory(for: id)
-        let temporal = ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27
+        let directory = NativeWallpaperFiles.directory(for: id)
         preparation = Task {
+            var installed = false
             defer {
-                try? FileManager.default.removeItem(at: directory)
+                if !installed { try? FileManager.default.removeItem(at: directory) }
                 if stagedID == id {
                     preparation = nil
                     stagedID = nil
                     statusDidChange?()
                 }
             }
+
             do {
+                try await Task.detached(priority: .utility) {
+                    let format = url.pathExtension.lowercased()
+                    guard NativeWallpaperFiles.formats.contains(format) else { throw MediaError.unsupported }
+                    try FileManager.default.createDirectory(
+                        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+                    )
+                    try FileManager.default.copyItem(
+                        at: url.resolvingSymlinksInPath(),
+                        to: NativeWallpaperFiles.media(in: directory, format: format)
+                    )
+                }.value
                 try Task.checkCancellation()
-                try store.prepare(directory)
-                try await AerialMovie.prepare(media, in: directory, temporal: temporal)
+                let readiness = RendererReadiness(id)
+                defer { readiness.cancel() }
+                try store.install(id)
+                try await readiness.wait()
                 try Task.checkCancellation()
-                try store.install(id: id, from: directory)
+                installed = true
                 active = true
             } catch {
-                if !Task.isCancelled { failure = error.localizedDescription }
+                guard stagedID == id else { return }
+                failure = error.localizedDescription
+                do {
+                    try store.restore()
+                } catch {
+                    // Leave the media available if the recovery record still needs it.
+                    installed = true
+                    failure = error.localizedDescription
+                }
             }
         }
     }
@@ -60,16 +87,49 @@ final class LockScreenWallpaper {
     func stop() throws {
         preparation?.cancel()
         preparation = nil
-        if let stagedID { try? FileManager.default.removeItem(at: store.stagingDirectory(for: stagedID)) }
         stagedID = nil
         failure = nil
-        if Self.supported { try store.restore() }
-        active = false
+        if #available(macOS 26, *) { try store.restore() }
+        if active {
+            active = false
+            statusDidChange?()
+        }
     }
 }
 
 @MainActor
-private struct AerialStore {
+private final class RendererReadiness {
+    private let center = DistributedNotificationCenter.default()
+    private var token: NSObjectProtocol?
+    private var ready = false
+
+    init(_ id: UUID) {
+        token = center.addObserver(forName: NativeWallpaperFiles.ready(for: id), object: nil, queue: .main) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.ready = true }
+        }
+    }
+
+    func cancel() {
+        if let token { center.removeObserver(token) }
+        token = nil
+    }
+
+    func wait() async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(12)
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            if ready { return }
+            try await clock.sleep(for: .milliseconds(25))
+        }
+        throw LockScreenError.rendererUnavailable
+    }
+}
+
+@MainActor
+private struct LegacyAerialStore {
+    // Restore a wallpaper installed by Allpaper 0.2 after an interrupted quit or upgrade.
     private struct Recovery: Codable {
         let id: UUID
         let originalSelection: Data
@@ -78,10 +138,6 @@ private struct AerialStore {
     }
 
     private static let categoryID = "A80E1BB6-100C-418C-8E60-05A23901183F"
-    private static let subcategoryID = "4C2001ED-B801-423F-924C-190CC1CBDBF9"
-    private static let bundledCatalogue = URL(fileURLWithPath:
-        "/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/Resources/entries.json"
-    )
     private let files = FileManager.default
     private let support = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -94,18 +150,6 @@ private struct AerialStore {
     private var videos: URL { aerials.appendingPathComponent("videos", isDirectory: true) }
     private var thumbnails: URL { aerials.appendingPathComponent("thumbnails", isDirectory: true) }
 
-    // ASVS 5.3.2. Generated IDs identify files in fixed per-user directories.
-    func stagingDirectory(for id: UUID) -> URL {
-        state.appendingPathComponent("staging-\(id.uuidString)", isDirectory: true)
-    }
-
-    func prepare(_ directory: URL) throws {
-        guard files.fileExists(atPath: manifest.path) else { throw LockScreenError.missingCatalogue }
-        guard files.fileExists(atPath: index.path) else { throw LockScreenError.invalidSelection }
-        try files.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-    }
-
     func removeAbandonedStaging() throws {
         guard files.fileExists(atPath: state.path) else { return }
         for url in try files.contentsOfDirectory(at: state, includingPropertiesForKeys: nil) {
@@ -114,69 +158,6 @@ private struct AerialStore {
                 try files.removeItem(at: url)
             }
         }
-    }
-
-    func install(id: UUID, from directory: URL) throws {
-        try restore()
-        let originalSelection = try Data(contentsOf: index)
-        var selection = try AerialSelection(data: originalSelection)
-        try selection.apply(id)
-        let nextSelection = try selection.encoded()
-
-        let originalManifest = try Data(contentsOf: manifest)
-        var catalogue = try Catalogue(data: originalManifest)
-        let bundled = try Catalogue(data: Data(contentsOf: Self.bundledCatalogue))
-        // macOS favors its bundled catalogue when the downloaded version is equal.
-        if catalogue.version <= bundled.version { catalogue.version = bundled.version + 1 }
-        let movie = video(id)
-        let preview = thumbnail(id)
-        let shot = "allpaper-\(id.uuidString)"
-        catalogue.assets.append([
-            "id": id.uuidString,
-            "shotID": shot,
-            "accessibilityLabel": "Allpaper",
-            "localizedNameKey": "Allpaper",
-            "showInTopLevel": true,
-            "includeInShuffle": false,
-            "preferredOrder": 10000,
-            "categories": [Self.categoryID],
-            "subcategories": [Self.subcategoryID],
-            "pointsOfInterest": ["0": "\(shot)_0"],
-            "previewImage": preview.absoluteString,
-            "url-4K-SDR-240FPS": movie.absoluteString,
-        ])
-        let group: [String: Any] = [
-            "localizedNameKey": "Allpaper",
-            "localizedDescriptionKey": "Allpaper",
-            "preferredOrder": 10000,
-            "previewImage": preview.absoluteString,
-            "representativeAssetID": id.uuidString,
-        ]
-        var subcategory = group
-        subcategory["id"] = Self.subcategoryID
-        var category = group
-        category["id"] = Self.categoryID
-        category["subcategories"] = [subcategory]
-        catalogue.categories.append(category)
-        let nextManifest = try catalogue.encoded()
-
-        try files.createDirectory(at: videos, withIntermediateDirectories: true)
-        try files.createDirectory(at: thumbnails, withIntermediateDirectories: true)
-        let recovery = Recovery(
-            id: id, originalSelection: originalSelection,
-            originalCatalogue: originalManifest, installedVersion: catalogue.version
-        )
-        try PropertyListEncoder().encode(recovery).write(to: journal, options: .atomic)
-        do {
-            try files.moveItem(at: directory.appendingPathComponent("wallpaper.mov"), to: movie)
-            try files.moveItem(at: directory.appendingPathComponent("wallpaper.png"), to: preview)
-            try replace(manifest, original: originalManifest, replacement: nextManifest)
-            try replace(index, original: originalSelection, replacement: nextSelection)
-        } catch {
-            try restore()
-            throw error
-        }
-        reloadWallpaper()
     }
 
     func restore() throws {
