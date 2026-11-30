@@ -13,11 +13,13 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def build_wallpaper_extension(bundle, staging):
+def build_wallpaper_extension(bundle, staging, power_benchmark=False):
     sdk_version = subprocess.check_output(
         ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True,
     ).strip()
     if int(sdk_version.split(".")[0]) < 26:
+        if power_benchmark:
+            raise SystemExit("The power benchmark requires the macOS 26 SDK or later.")
         return
 
     source = ROOT / "Sources" / "AllpaperWallpaperExtension"
@@ -26,17 +28,20 @@ def build_wallpaper_extension(bundle, staging):
     extension = bundle / "Contents" / "Extensions" / f"{name}.appex"
     macos = extension / "Contents" / "MacOS"
     macos.mkdir(parents=True)
+    swift_flags = ["-DALLPAPER_POWER_BENCHMARK"] if power_benchmark else []
     subprocess.run([
         "/usr/bin/xcrun", "--sdk", "macosx", "swiftc",
         "-O", "-gnone", "-parse-as-library", "-application-extension",
         "-target", "arm64-apple-macosx26.0",
+        *swift_flags,
         "-module-cache-path", str(staging / "extension-modules"),
         "-module-name", name, "-import-objc-header", str(source / "WallpaperBridge.h"),
         # Use the system extension entry point to initialize ExtensionFoundation
         # before it calls the Swift AppExtension entry point.
         "-Xlinker", "-e", "-Xlinker", "_NSExtensionMain",
         str(source / "WallpaperExtension.swift"), str(source / "WallpaperPlayback.swift"),
-        str(shared / "NativeWallpaperFiles.swift"), str(shared / "Media.swift"), str(shared / "GIFPlayback.swift"),
+        str(shared / "NativeWallpaperFiles.swift"), str(shared / "Media.swift"),
+        str(shared / "GIFPlayback.swift"), str(shared / "LoopingVideo.swift"),
         "-o", str(macos / name),
     ], check=True)
 
@@ -64,7 +69,7 @@ def build_wallpaper_extension(bundle, staging):
     ], check=True)
 
 
-def build(output):
+def build(output, power_benchmark=False):
     if platform.machine() != "arm64":
         raise SystemExit("Build Allpaper in a native arm64 shell on an Apple Silicon Mac.")
     output.mkdir(parents=True, exist_ok=True)
@@ -78,6 +83,8 @@ def build(output):
             "--build-system", "native", "--scratch-path", str(staging / "swift"),
             "--disable-sandbox", "-Xswiftc", "-gnone",
         ]
+        if power_benchmark:
+            swift_build.extend(["-Xswiftc", "-DALLPAPER_POWER_BENCHMARK"])
         subprocess.run(swift_build, cwd=ROOT, check=True)
         binaries = Path(subprocess.check_output(
             swift_build + ["--show-bin-path"], cwd=ROOT, text=True,
@@ -91,7 +98,7 @@ def build(output):
             executable = macos / name
             shutil.copy2(binaries / name, executable)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", executable], check=True)
-        build_wallpaper_extension(bundle, staging)
+        build_wallpaper_extension(bundle, staging, power_benchmark)
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", bundle], check=True)
 
         destination = output / bundle.name
@@ -104,8 +111,9 @@ def build(output):
 def main():
     parser = argparse.ArgumentParser(description="Build and ad-hoc sign Allpaper.app.")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument("--power-benchmark", action="store_true", help="Enable the static-frame test fixture.")
     args = parser.parse_args()
-    build(args.output.resolve())
+    build(args.output.resolve(), args.power_benchmark)
 
 
 if __name__ == "__main__":

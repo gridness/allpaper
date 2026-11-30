@@ -14,6 +14,11 @@
 + (nullable instancetype)remoteContextWithOptions:(NSDictionary * _Nonnull)options NS_SWIFT_NAME(makeRemote(options:));
 @end
 
+// Core Animation's host layer can present the same video context on several displays.
+@interface CALayerHost : CALayer
+@property unsigned int contextId;
+@end
+
 // WallpaperAgent's Objective-C XPC interface. Payload classes come from
 // WallpaperExtensionKit and are allowed individually for each argument.
 @protocol WallpaperExtensionXPCProtocol <NSObject>

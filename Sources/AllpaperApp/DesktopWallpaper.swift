@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import AppKit
-import AVFoundation
 import CoreGraphics
 import QuartzCore
+import notify
+#if ALLPAPER_POWER_BENCHMARK
+import OSLog
+#endif
 
 @MainActor
 final class DesktopWallpaper: NSObject, NSWindowDelegate {
@@ -11,7 +14,7 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
     private var media: Media?
     private var gif: GIFPlayback?
     private var workspaceObservers: [NSObjectProtocol] = []
-    private var displayAwake = true
+    private var displayAwake = hasAwakeDisplay()
     private var systemAwake = true
     private var sessionActive = true
     private var usesNativeRenderer = false
@@ -32,12 +35,33 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
 
-        observe(NSWorkspace.screensDidSleepNotification) { $0.displayAwake = false }
-        observe(NSWorkspace.screensDidWakeNotification) { $0.displayAwake = true }
+        observe(NSWorkspace.screensDidSleepNotification) {
+            $0.displayAwake = false
+            $0.notifyNativeDisplayPower()
+        }
+        observe(NSWorkspace.screensDidWakeNotification) {
+            $0.displayAwake = true
+            $0.notifyNativeDisplayPower()
+        }
         observe(NSWorkspace.willSleepNotification) { $0.systemAwake = false }
-        observe(NSWorkspace.didWakeNotification) { $0.systemAwake = true }
+        observe(NSWorkspace.didWakeNotification) {
+            $0.systemAwake = true
+            $0.displayAwake = hasAwakeDisplay()
+            $0.notifyNativeDisplayPower()
+        }
         observe(NSWorkspace.sessionDidResignActiveNotification) { $0.sessionActive = false }
         observe(NSWorkspace.sessionDidBecomeActiveNotification) { $0.sessionActive = true }
+    }
+
+    private func notifyNativeDisplayPower() {
+        let status = notify_post(NativeWallpaperFiles.displayPowerChanged)
+#if ALLPAPER_POWER_BENCHMARK
+        let awake = displayAwake
+        Logger(subsystem: NativeWallpaperFiles.provider, category: "playback")
+            .notice("Host display awake: \(awake), notification status: \(status).")
+#else
+        _ = status
+#endif
     }
 
     private func observe(
@@ -105,10 +129,11 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
     }
 
     private func updatePlayback() {
-        let playing = canPlay
+        let awake = displayAwake && systemAwake
         for surface in surfaces.values {
-            surface.setPlaying(playing && surface.visible)
-            if let frame = gif?.currentFrame, surface.visible { surface.setFrame(frame) }
+            let visible = sessionActive && surface.visible
+            surface.updatePlayback(awake: awake, visible: visible, paused: paused)
+            if awake && visible, let frame = gif?.currentFrame { surface.setFrame(frame) }
         }
         gif?.setPlaying(isPlaying)
     }
@@ -133,9 +158,7 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
 private final class Surface {
     let window: NSWindow
     private let layer: CALayer
-    private let player: AVQueuePlayer?
-    private let looper: AVPlayerLooper?
-    private var playing = false
+    private let video: LoopingVideo?
     private var displayedFrame: CGImage?
 
     var visible: Bool { window.occlusionState.contains(.visible) }
@@ -148,17 +171,11 @@ private final class Surface {
             imageLayer.contents = frame
             displayedFrame = frame
             layer = imageLayer
-            player = nil
-            looper = nil
+            video = nil
         case let .movie(asset):
-            let queue = AVQueuePlayer()
-            queue.isMuted = true
-            queue.preventsDisplaySleepDuringVideoPlayback = false
-            player = queue
-            looper = AVPlayerLooper(player: queue, templateItem: AVPlayerItem(asset: asset))
-            let videoLayer = AVPlayerLayer(player: queue)
-            videoLayer.videoGravity = .resizeAspectFill
-            layer = videoLayer
+            let playback = LoopingVideo(asset: asset)
+            video = playback
+            layer = playback.layer
         }
         layer.masksToBounds = true
         layer.backgroundColor = NSColor.black.cgColor
@@ -186,13 +203,12 @@ private final class Surface {
         window.setFrame(screen.frame, display: true)
     }
 
-    func setPlaying(_ newValue: Bool) {
-        guard let player, playing != newValue else { return }
-        playing = newValue
-        if playing {
-            player.play()
+    func updatePlayback(awake: Bool, visible: Bool, paused: Bool) {
+        if awake {
+            if visible && paused { video?.prepare() }
+            video?.setPlaying(visible && !paused)
         } else {
-            player.pause()
+            video?.suspend()
         }
     }
 
@@ -206,9 +222,7 @@ private final class Surface {
     }
 
     func remove() {
-        setPlaying(false)
-        looper?.disableLooping()
-        player?.removeAllItems()
+        video?.suspend()
         window.delegate = nil
         window.close()
     }

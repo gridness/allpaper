@@ -61,6 +61,11 @@ final class LockScreenWallpaper {
                         at: url.resolvingSymlinksInPath(),
                         to: NativeWallpaperFiles.media(in: directory, format: format)
                     )
+#if ALLPAPER_POWER_BENCHMARK
+                    if url.deletingPathExtension().lastPathComponent == NativeWallpaperFiles.stillFixtureName {
+                        try Data().write(to: NativeWallpaperFiles.stillMarker(in: directory), options: .atomic)
+                    }
+#endif
                 }.value
                 try Task.checkCancellation()
                 let readiness = RendererReadiness(id)

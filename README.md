@@ -54,6 +54,23 @@ open dist/Allpaper.app
 dist/Allpaper.app/Contents/MacOS/allpaper --help
 ```
 
+## Measure wallpaper power
+
+Build the test bundle and the Swift sampler.
+
+```sh
+python3 scripts/build_app.py --power-benchmark --output dist/power
+xcrun swiftc -swift-version 6 -O -parse-as-library scripts/power_benchmark.swift -o dist/power/power-benchmark
+```
+
+Use `dist/power/power-benchmark check desktop` to check battery and display conditions before switching to the test bundle. Quit any running copy of Allpaper, launch the test bundle, and select the movie with animated lock-screen wallpapers enabled. The test build can display the first frame of the selected movie through the wallpaper extension without keeping a video player running.
+
+Run `dist/power/power-benchmark pair dist/power/Allpaper.app desktop 1 desktop-1.json` on battery. Use pair numbers 1 through 3 in each mode. For a lock-screen pair, replace `desktop` with `lock` and use a separate output name. Start with the display awake. When prompted, lock the Mac within two minutes and leave it locked until the pair ends. Keep displays and background activity fixed within each pair. Use fixed brightness for both windows. On displays with ambient light compensation, turn off **Automatically adjust brightness** in Displays settings during the pair. The sampler keeps an awake display from idling to sleep during full runs, switches between playback and the still frame, and restores the movie. Allow a little over 30 minutes per pair.
+
+The sampler reads whole-Mac power from IOKit in the same process as the display checks. It uses the battery's publication timestamps to build each 900-second window and records the raw intervals in the result. If the last publication crosses the end of the window, its average contributes in proportion to the time inside the window. An interrupted pair keeps any completed window in a `.partial` file.
+
+Use the same test bundle for all six pairs. The report checks the recorded app and renderer hashes before combining results. Use `baseline APP desktop|lock OUTPUT` to measure the still frame alone. Add `--pilot` to a baseline or pair for a short diagnostic run. Run `dist/power/power-benchmark report desktop-*.json lock-*.json` to calculate the median of the three full paired differences in each mode and compare it with the 0.20 W limit.
+
 ## License
 
 Allpaper is licensed under the Mozilla Public License 2.0. [License text](LICENSE)

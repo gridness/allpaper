@@ -105,8 +105,8 @@ private final class WallpaperHandler: NSObject, WallpaperExtensionXPCProtocol {
     }
 
     func snapshot(withId identifier: Any?, reply: @escaping (Any?, (any Error)?) -> Void) {
-        DispatchQueue.main.async {
-            let snapshot = WallpaperPlayback.shared.lastFrame.flatMap(WallpaperReply.snapshot)
+        Task { @MainActor in
+            let snapshot = await WallpaperPlayback.shared.snapshot().flatMap(WallpaperReply.snapshot)
             reply(snapshot, snapshot == nil ? RendererError.responseUnavailable : nil)
         }
     }
