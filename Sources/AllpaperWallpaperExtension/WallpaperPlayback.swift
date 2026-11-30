@@ -34,8 +34,10 @@ final class WallpaperPlayback {
     private var displayPowerToken: Int32?
     private var announcedReady = false
     private var lastFrame: CVPixelBuffer?
+    private let gamingPause = GamingPause()
 
     private var awake: Bool { displayAwake && systemAwake }
+    private var canPlay: Bool { awake && !gamingPause.isActive }
 
     private init() {
         observe(NSWorkspace.screensDidSleepNotification) { $0.displayAwake = false }
@@ -44,6 +46,7 @@ final class WallpaperPlayback {
         observe(NSWorkspace.didWakeNotification) {
             $0.systemAwake = true
             $0.displayAwake = hasAwakeDisplay()
+            $0.gamingPause.refresh()
         }
     }
 
@@ -82,7 +85,10 @@ final class WallpaperPlayback {
             MainActor.assumeIsolated {
                 self?.updatePower {
                     $0.displayAwake = hasAwakeDisplay()
-                    if $0.displayAwake { $0.systemAwake = true }
+                    if $0.displayAwake {
+                        $0.systemAwake = true
+                        $0.gamingPause.refresh()
+                    }
                 }
             }
         }
@@ -131,6 +137,7 @@ final class WallpaperPlayback {
         observeDisplayPower()
         displayAwake = hasAwakeDisplay()
         watch(file, id: id)
+        gamingPause.start { [weak self] in self?.updatePlayback() }
         updatePlayback()
     }
 
@@ -147,7 +154,7 @@ final class WallpaperPlayback {
                 let playback = GIFPlayback(decoder: decoder) { [weak self] frame in self?.publishImage(frame) }
                 gif = playback
                 publishImage(decoder.firstFrame)
-                playback.setPlaying(true)
+                playback.setPlaying(canPlay)
             case .movie(let asset):
 #if ALLPAPER_POWER_BENCHMARK
                 // Render the first frame of the same movie through the native wallpaper context.
@@ -175,7 +182,7 @@ final class WallpaperPlayback {
                     return
                 }
                 movie = playback
-                playback.play()
+                playback.setPlaying(canPlay)
             }
         }
     }
@@ -241,9 +248,9 @@ final class WallpaperPlayback {
             pending?.cancel()
             pending = nil
         }
-        gif?.setPlaying(awake)
+        gif?.setPlaying(canPlay)
         if awake {
-            movie?.play()
+            movie?.setPlaying(canPlay)
         } else {
             movie?.suspend()
         }
@@ -267,6 +274,7 @@ final class WallpaperPlayback {
     }
 
     private func stop() {
+        gamingPause.stop()
         if let displayPowerToken { notify_cancel(displayPowerToken) }
         displayPowerToken = nil
         pending?.cancel()
@@ -363,8 +371,9 @@ private final class MoviePlayback {
         layer.addSublayer(host)
     }
 
-    func play() {
-        video.setPlaying(true)
+    func setPlaying(_ playing: Bool) {
+        if !playing { video.prepare() }
+        video.setPlaying(playing)
     }
 
 #if ALLPAPER_POWER_BENCHMARK

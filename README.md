@@ -42,6 +42,8 @@ Videos play muted through AVFoundation at their source timing. GIF playback uses
 
 Allpaper pauses playback during display sleep. In desktop-only mode, it also pauses playback in inactive sessions and pauses covered wallpaper windows. Allpaper shares a single GIF decoder across displays.
 
+On macOS 14 or later, Allpaper pauses desktop and lock-screen animation while Game Mode is active and the Mac is running on battery. Playback resumes when Game Mode ends or the Mac switches to AC power. A manual pause stays in effect until you resume it.
+
 Allpaper reads local files in place in desktop mode. With lock-screen playback enabled, it stages a local copy for the wallpaper extension and removes the copy after restoring the previous wallpaper. GIFs can be up to 128 MiB, 10,000 frames, and 16,777,216 pixels per frame.
 
 ## Build from source

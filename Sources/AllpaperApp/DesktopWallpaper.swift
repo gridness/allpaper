@@ -18,6 +18,7 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
     private var systemAwake = true
     private var sessionActive = true
     private var usesNativeRenderer = false
+    private let gamingPause = GamingPause()
 
     var paused = false {
         didSet { updatePlayback() }
@@ -27,7 +28,10 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
         canPlay && surfaces.values.contains(where: \.visible)
     }
 
-    private var canPlay: Bool { !paused && displayAwake && systemAwake && sessionActive }
+    var isPausedForGaming: Bool { gamingPause.isActive }
+
+    private var playbackPaused: Bool { paused || isPausedForGaming }
+    private var canPlay: Bool { !playbackPaused && displayAwake && systemAwake && sessionActive }
 
     func startObserving() {
         NotificationCenter.default.addObserver(
@@ -47,10 +51,12 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
         observe(NSWorkspace.didWakeNotification) {
             $0.systemAwake = true
             $0.displayAwake = hasAwakeDisplay()
+            $0.gamingPause.refresh()
             $0.notifyNativeDisplayPower()
         }
         observe(NSWorkspace.sessionDidResignActiveNotification) { $0.sessionActive = false }
         observe(NSWorkspace.sessionDidBecomeActiveNotification) { $0.sessionActive = true }
+        gamingPause.start { [weak self] in self?.updatePlayback() }
     }
 
     private func notifyNativeDisplayPower() {
@@ -132,7 +138,7 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
         let awake = displayAwake && systemAwake
         for surface in surfaces.values {
             let visible = sessionActive && surface.visible
-            surface.updatePlayback(awake: awake, visible: visible, paused: paused)
+            surface.updatePlayback(awake: awake, visible: visible, paused: playbackPaused)
             if awake && visible, let frame = gif?.currentFrame { surface.setFrame(frame) }
         }
         gif?.setPlaying(isPlaying)
@@ -145,6 +151,7 @@ final class DesktopWallpaper: NSObject, NSWindowDelegate {
     }
 
     func shutDown() {
+        gamingPause.stop()
         setMedia(nil)
         NotificationCenter.default.removeObserver(self)
         for observer in workspaceObservers {

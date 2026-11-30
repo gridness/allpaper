@@ -42,6 +42,7 @@ def build_wallpaper_extension(bundle, staging, power_benchmark=False):
         str(source / "WallpaperExtension.swift"), str(source / "WallpaperPlayback.swift"),
         str(shared / "NativeWallpaperFiles.swift"), str(shared / "Media.swift"),
         str(shared / "GIFPlayback.swift"), str(shared / "LoopingVideo.swift"),
+        str(shared / "GamingPause.swift"),
         "-o", str(macos / name),
     ], check=True)
 

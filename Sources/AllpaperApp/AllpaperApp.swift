@@ -233,7 +233,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         case .pause, .resume:
             guard selection != nil else { return Reply("No wallpaper selected.", success: false) }
             let paused = request.action == .pause
-            return performCommand(paused ? "Wallpaper paused." : "Wallpaper resumed.") {
+            let message = if paused {
+                "Wallpaper paused."
+            } else if wallpaper.isPausedForGaming {
+                "Wallpaper will resume when Game Mode ends or AC power is connected."
+            } else {
+                "Wallpaper resumed."
+            }
+            return performCommand(message) {
                 try setPaused(paused)
             }
         case .clear:
@@ -242,7 +249,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let selection else {
                 return Reply("Allpaper is running with the system wallpaper.\n\(lockScreenStatus)")
             }
-            let state = wallpaper.paused ? "Paused" : (wallpaper.isPlaying || lockScreen.active ? "Playing" : "Idle")
+            let state = if wallpaper.paused {
+                "Paused"
+            } else if wallpaper.isPausedForGaming {
+                "Paused for Game Mode on battery"
+            } else if wallpaper.isPlaying || lockScreen.active {
+                "Playing"
+            } else {
+                "Idle"
+            }
             return Reply("\(state)\n\(selection.path)\n\(lockScreenStatus)")
         case .lockScreenOn, .lockScreenOff:
             do {
