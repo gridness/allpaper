@@ -182,7 +182,7 @@ private final class Surface {
         case let .movie(asset):
             let playback = LoopingVideo(asset: asset)
             video = playback
-            layer = playback.layer
+            layer = playback.makeLayer()
         }
         layer.masksToBounds = true
         layer.backgroundColor = NSColor.black.cgColor

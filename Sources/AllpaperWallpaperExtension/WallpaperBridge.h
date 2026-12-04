@@ -10,13 +10,8 @@
 
 @interface CAContext : NSObject
 @property (readonly) unsigned int contextId;
-@property (retain) CALayer *layer;
+@property (retain, nullable) CALayer *layer;
 + (nullable instancetype)remoteContextWithOptions:(NSDictionary * _Nonnull)options NS_SWIFT_NAME(makeRemote(options:));
-@end
-
-// Core Animation's host layer can present the same video context on several displays.
-@interface CALayerHost : CALayer
-@property unsigned int contextId;
 @end
 
 // WallpaperAgent's Objective-C XPC interface. Payload classes come from

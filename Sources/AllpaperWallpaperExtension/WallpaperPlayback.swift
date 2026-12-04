@@ -21,7 +21,24 @@ final class WallpaperPlayback {
         let preview: Bool
     }
 
-    private var contexts: [Display: CAContext] = [:]
+    private final class Surface {
+        let context: CAContext
+        var handles: Set<UUID>
+        var tracksHandles: Bool
+
+        init(context: CAContext, handle: UUID?) {
+            self.context = context
+            if let handle {
+                handles = [handle]
+                tracksHandles = true
+            } else {
+                handles = []
+                tracksHandles = false
+            }
+        }
+    }
+
+    private var surfaces: [Display: Surface] = [:]
     private var activeID: UUID?
     private var pending: Task<Void, Never>?
     private var movie: MoviePlayback?
@@ -95,15 +112,23 @@ final class WallpaperPlayback {
         if status == NOTIFY_STATUS_OK { displayPowerToken = token }
     }
 
-    func context(for request: WallpaperRequest) throws -> CAContext {
+    func context(for request: WallpaperRequest, handle: UUID?) throws -> CAContext {
         let directory = NativeWallpaperFiles.directory(for: request.id)
         guard let url = NativeWallpaperFiles.formats.lazy.map({ NativeWallpaperFiles.media(in: directory, format: $0) })
             .first(where: { FileManager.default.isReadableFile(atPath: $0.path) }) else {
             throw RendererError.mediaUnavailable
         }
         let display = Display(number: request.display, preview: request.preview)
-        if activeID == request.id, let context = contexts[display], context.layer.frame.size == request.size {
-            return context
+        if activeID == request.id, let surface = surfaces[display],
+           surface.context.layer?.frame.size == request.size {
+            if let handle {
+                removeHandle(handle, except: display)
+                surface.handles.insert(handle)
+            } else {
+                surface.tracksHandles = false
+            }
+            pruneIdleSurfaces(keeping: display)
+            return surface.context
         }
         let options: [String: Any] = request.display == 0 ? [:] : ["displayId": request.display]
         guard let context = CAContext.makeRemote(options: options), context.contextId != 0 else {
@@ -111,6 +136,9 @@ final class WallpaperPlayback {
         }
         if activeID != request.id {
             begin(request.id, file: url)
+        }
+        if let handle {
+            removeHandle(handle, except: nil)
         }
         let layer = CALayer()
         layer.frame = CGRect(origin: .zero, size: request.size)
@@ -120,13 +148,50 @@ final class WallpaperPlayback {
         layer.backgroundColor = NSColor.black.cgColor
         layer.contents = lastFrame.flatMap(Self.surface)
         context.layer = layer
-        if let movie {
-            let otherLayers = contexts.filter { $0.key != display }.values.compactMap(\.layer)
-            try movie.present(in: otherLayers + [layer])
-        }
-        contexts[display] = context
+        let previous = surfaces[display]
+        surfaces[display] = Surface(context: context, handle: handle)
+        movie?.attach(to: layer)
+        if let previous { release(previous) }
+        pruneIdleSurfaces(keeping: display)
         CATransaction.flush()
         return context
+    }
+
+    func invalidate(handle: UUID) {
+        for (display, surface) in surfaces where surface.handles.remove(handle) != nil {
+            // WallpaperAgent can drop its desktop context while acquiring the lock-screen view.
+            // Keep the last context alive across a single-display handoff so playback does not reset,
+            // while releasing disconnected displays or closed previews immediately.
+            if surface.tracksHandles, surface.handles.isEmpty, surfaces.count > 1 {
+                surfaces.removeValue(forKey: display)
+                release(surface)
+                CATransaction.flush()
+            }
+            break
+        }
+    }
+
+    private func removeHandle(_ handle: UUID, except kept: Display?) {
+        for (display, surface) in surfaces where display != kept {
+            surface.handles.remove(handle)
+        }
+    }
+
+    private func pruneIdleSurfaces(keeping kept: Display) {
+        var pruned = false
+        for (display, surface) in surfaces where display != kept && surface.tracksHandles && surface.handles.isEmpty {
+            surfaces.removeValue(forKey: display)
+            release(surface)
+            pruned = true
+        }
+        if pruned { CATransaction.flush() }
+    }
+
+    private func release(_ surface: Surface) {
+        if let layer = surface.context.layer {
+            movie?.detach(from: layer)
+        }
+        surface.context.layer = nil
     }
 
     private func begin(_ id: UUID, file: URL) {
@@ -167,19 +232,14 @@ final class WallpaperPlayback {
                     return
                 }
 #endif
-                guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-                      let (size, transform) = try? await track.load(.naturalSize, .preferredTransform),
-                      !Task.isCancelled, activeID == id else { return }
-                let bounds = CGRect(origin: .zero, size: size).applying(transform).standardized
-                guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return }
-                let playback = MoviePlayback(asset: asset, size: bounds.size) { [weak self] in
+                let playback = MoviePlayback(asset: asset) { [weak self] in
                     guard self?.activeID == id else { return }
                     self?.announceReady()
                 }
-                do {
-                    try playback.present(in: contexts.values.compactMap(\.layer))
-                } catch {
-                    return
+                for surface in surfaces.values {
+                    if let layer = surface.context.layer {
+                        playback.attach(to: layer)
+                    }
                 }
                 movie = playback
                 playback.setPlaying(canPlay)
@@ -196,11 +256,11 @@ final class WallpaperPlayback {
     }
 
     private func publishImage(_ image: CGImage) {
-        guard let buffer = Self.makeBuffer(image), let surface = Self.surface(buffer) else { return }
+        guard let buffer = Self.makeBuffer(image), let ioSurface = Self.surface(buffer) else { return }
         lastFrame = buffer
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for context in contexts.values { context.layer.contents = surface }
+        for surface in surfaces.values { surface.context.layer?.contents = ioSurface }
         CATransaction.commit()
         announceReady()
     }
@@ -287,7 +347,10 @@ final class WallpaperPlayback {
         fileWatch = nil
         file = nil
         activeID = nil
-        contexts.removeAll()
+        for surface in surfaces.values {
+            surface.context.layer = nil
+        }
+        surfaces.removeAll()
         lastFrame = nil
     }
 }
@@ -296,19 +359,16 @@ final class WallpaperPlayback {
 private final class MoviePlayback {
     private let video: LoopingVideo
     private let generator: AVAssetImageGenerator
-    private let size: CGSize
-    private var sharedContext: CAContext?
+    private let onReady: @MainActor @Sendable () -> Void
+    private var playerLayers: [AVPlayerLayer] = []
+    private weak var observedLayer: AVPlayerLayer?
     private var readiness: NSKeyValueObservation?
+    private var readyNotified = false
 
-    init(asset: AVURLAsset, size: CGSize, ready: @escaping @MainActor @Sendable () -> Void) {
-        self.size = size
+    init(asset: AVURLAsset, ready: @escaping @MainActor @Sendable () -> Void) {
         video = LoopingVideo(asset: asset, continuesInBackground: true)
         generator = Self.makeImageGenerator(asset)
-
-        readiness = video.layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { layer, _ in
-            guard layer.isReadyForDisplay else { return }
-            Task { @MainActor in ready() }
-        }
+        onReady = ready
     }
 
     static func makeImageGenerator(_ asset: AVURLAsset) -> AVAssetImageGenerator {
@@ -319,56 +379,72 @@ private final class MoviePlayback {
         return generator
     }
 
-    func present(in layers: [CALayer]) throws {
-        guard let first = layers.first else { return }
+    func attach(to layer: CALayer) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        // Use the wallpaper's own render context when the video has one destination.
-        // Multiple destinations share a single video layer and playback clock.
-        if layers.count == 1, sharedContext == nil {
-            guard video.layer.superlayer !== first else { return }
-            video.layer.removeFromSuperlayer()
-            video.layer.frame = first.bounds
-            video.layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-            first.addSublayer(video.layer)
-#if ALLPAPER_POWER_BENCHMARK
-            playbackLog.notice("Mounted video directly in the wallpaper context.")
-#endif
+        // Give each wallpaper context its own AVPlayerLayer backed by the single
+        // AVQueuePlayer so displays share one hardware decoder and playback clock
+        // without multi-hosting one CAContext across displays.
+        if let existing = layer.sublayers?.first(where: { $0 is AVPlayerLayer }) as? AVPlayerLayer {
+            observeReadinessIfNeeded(existing)
             return
         }
-
-        let context: CAContext
-        if let sharedContext {
-            context = sharedContext
-        } else {
-            guard let source = CAContext.makeRemote(options: [:]), source.contextId != 0 else {
-                throw RendererError.contextUnavailable
-            }
-            video.layer.removeFromSuperlayer()
-            video.layer.autoresizingMask = []
-            video.layer.frame = CGRect(origin: .zero, size: size)
-            source.layer = video.layer
-            sharedContext = source
-            context = source
+        let videoLayer = video.makeLayer()
+        videoLayer.frame = layer.bounds
+        videoLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer.addSublayer(videoLayer)
+        playerLayers.append(videoLayer)
+        observeReadinessIfNeeded(videoLayer)
 #if ALLPAPER_POWER_BENCHMARK
-            playbackLog.notice("Mounted video in a shared context for \(layers.count) destinations.")
+        let count = playerLayers.count
+        playbackLog.notice("Mounted video directly in wallpaper context (\(count) active destination(s)).")
 #endif
-        }
-        for layer in layers where layer.sublayers?.contains(where: { $0 is CALayerHost }) != true {
-            host(context, in: layer)
-        }
     }
 
-    private func host(_ context: CAContext, in layer: CALayer) {
-        let host = CALayerHost()
-        host.contextId = context.contextId
-        host.bounds = context.layer.bounds
-        host.position = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
-        let scale = max(layer.bounds.width / host.bounds.width, layer.bounds.height / host.bounds.height)
-        host.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
-        layer.addSublayer(host)
+    func detach(from layer: CALayer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let removed = layer.sublayers?.compactMap { $0 as? AVPlayerLayer } ?? []
+        guard !removed.isEmpty else { return }
+        var observedRemoved = false
+        for videoLayer in removed {
+            if videoLayer === observedLayer { observedRemoved = true }
+            videoLayer.player = nil
+            videoLayer.removeFromSuperlayer()
+            playerLayers.removeAll { $0 === videoLayer }
+        }
+        if observedRemoved {
+            readiness?.invalidate()
+            readiness = nil
+            observedLayer = nil
+            if let fallback = playerLayers.first {
+                observeReadinessIfNeeded(fallback)
+            }
+        }
+#if ALLPAPER_POWER_BENCHMARK
+        let count = playerLayers.count
+        playbackLog.notice("Detached wallpaper video context (\(count) active destination(s)).")
+#endif
+    }
+
+    private func observeReadinessIfNeeded(_ videoLayer: AVPlayerLayer) {
+        guard !readyNotified, readiness == nil else { return }
+        observedLayer = videoLayer
+        readiness = videoLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            Task { @MainActor [weak self] in
+                guard let self, !self.readyNotified else { return }
+                self.readyNotified = true
+                self.readiness?.invalidate()
+                self.readiness = nil
+                self.observedLayer = nil
+                self.onReady()
+            }
+        }
     }
 
     func setPlaying(_ playing: Bool) {
@@ -393,6 +469,16 @@ private final class MoviePlayback {
 
     func stop() {
         readiness?.invalidate()
+        readiness = nil
+        observedLayer = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for videoLayer in playerLayers {
+            videoLayer.player = nil
+            videoLayer.removeFromSuperlayer()
+        }
+        playerLayers.removeAll()
+        CATransaction.commit()
         suspend()
     }
 }

@@ -79,10 +79,11 @@ private enum WallpaperConnection {
 
 private final class WallpaperHandler: NSObject, WallpaperExtensionXPCProtocol {
     func acquire(withId identifier: Any?, request: Any?, reply: @escaping (Any?, (any Error)?) -> Void) {
+        let handle = WallpaperRequest.handle(identifier)
         DispatchQueue.main.async {
             do {
                 let request = try WallpaperRequest(request)
-                let context = try WallpaperPlayback.shared.context(for: request)
+                let context = try WallpaperPlayback.shared.context(for: request, handle: handle)
                 guard let result = WallpaperReply.context(context) else { throw RendererError.responseUnavailable }
                 reply(result, nil)
             } catch {
@@ -99,9 +100,11 @@ private final class WallpaperHandler: NSObject, WallpaperExtensionXPCProtocol {
     }
 
     func invalidate(withId identifier: Any?, reply: @escaping ((any Error)?) -> Void) {
-        // WallpaperAgent can drop its desktop context while acquiring the lock-screen view.
-        // Keep the playback and contexts alive across the handoff.
-        reply(nil)
+        let handle = WallpaperRequest.handle(identifier)
+        DispatchQueue.main.async {
+            if let handle { WallpaperPlayback.shared.invalidate(handle: handle) }
+            reply(nil)
+        }
     }
 
     func snapshot(withId identifier: Any?, reply: @escaping (Any?, (any Error)?) -> Void) {
@@ -141,6 +144,16 @@ struct WallpaperRequest {
         self.size = size
         display = Self.field("directDisplayID", in: destination) as? UInt32 ?? 0
         preview = Self.field("isPreview", in: value) as? Bool ?? false
+    }
+
+    static func handle(_ identifier: Any?) -> UUID? {
+        var current: Any? = identifier
+        for _ in 0..<4 {
+            guard let value = current else { return nil }
+            if let id = value as? UUID { return id }
+            current = Mirror(reflecting: value).children.first?.value
+        }
+        return nil
     }
 
     private static func field(_ label: String, in value: Any) -> Any? {

@@ -13,8 +13,6 @@ func hasAwakeDisplay() -> Bool {
 
 @MainActor
 final class LoopingVideo {
-    let layer: AVPlayerLayer
-
     private let asset: AVURLAsset
     private let player = AVQueuePlayer()
     private var looper: AVPlayerLooper?
@@ -27,8 +25,12 @@ final class LoopingVideo {
         player.isMuted = true
         player.preventsDisplaySleepDuringVideoPlayback = false
         if continuesInBackground { player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible }
-        layer = AVPlayerLayer(player: player)
+    }
+
+    func makeLayer() -> AVPlayerLayer {
+        let layer = AVPlayerLayer(player: player)
         layer.videoGravity = .resizeAspectFill
+        return layer
     }
 
     var currentTime: CMTime { player.currentTime() }
