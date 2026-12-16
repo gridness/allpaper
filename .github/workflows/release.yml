@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 1.2.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+            TAG="v${VERSION}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          fi
+          PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+          if [[ "${PLIST_VERSION}" != "${VERSION}" ]]; then
+            echo "Info.plist version (${PLIST_VERSION}) does not match release version (${VERSION})." >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build app bundle
+        run: python3 scripts/build_app.py --output dist
+
+      - name: Verify app bundle
+        run: |
+          APP="dist/Allpaper.app"
+          CLI="${APP}/Contents/MacOS/allpaper"
+          EXPECTED="${{ steps.version.outputs.version }}"
+
+          codesign --verify --deep --strict "${APP}"
+          test -d "${APP}/Contents/Extensions/AllpaperWallpaperExtension.appex"
+          test -f "${APP}/Contents/Resources/AppIcon.icns"
+          test -f "${APP}/Contents/Resources/Assets.car"
+
+          ACTUAL="$("${CLI}" --version)"
+          if [[ "${ACTUAL}" != "${EXPECTED}" ]]; then
+            echo "CLI version (${ACTUAL}) does not match expected (${EXPECTED})." >&2
+            exit 1
+          fi
+
+          "${CLI}" --help >/dev/null
+          diff -u <("${CLI}" completions bash) "${APP}/Contents/Resources/completions/allpaper.bash"
+          diff -u <("${CLI}" completions zsh) "${APP}/Contents/Resources/completions/_allpaper"
+          diff -u <("${CLI}" completions fish) "${APP}/Contents/Resources/completions/allpaper.fish"
+
+      - name: Package DMG
+        run: python3 scripts/package_dmg.py --app dist/Allpaper.app --output dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION="${{ steps.version.outputs.version }}"
+          DMG_NAME="Allpaper_${VERSION}_arm64.dmg"
+          DMG="dist/${DMG_NAME}"
+          SHA="${DMG}.sha256"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            if [[ "${{ github.event_name }}" != "workflow_dispatch" ]] && gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -qx "${DMG_NAME}"; then
+              echo "Release asset ${DMG_NAME} already published for ${TAG}; keeping existing checksum."
+              exit 0
+            fi
+            gh release upload "${TAG}" "${DMG}" "${SHA}" --clobber
+          else
+            gh release create "${TAG}" "${DMG}" "${SHA}" \
+              --title "Allpaper ${TAG}" \
+              --generate-notes
+          fi

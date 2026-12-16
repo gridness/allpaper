@@ -64,6 +64,18 @@ def build_icons(bundle, staging):
         info_path.write_bytes(plistlib.dumps(info))
 
 
+def build_completions(bundle, executable):
+    completions = bundle / "Contents" / "Resources" / "completions"
+    completions.mkdir(parents=True, exist_ok=True)
+    for shell, filename in (
+        ("bash", "allpaper.bash"),
+        ("zsh", "_allpaper"),
+        ("fish", "allpaper.fish"),
+    ):
+        script = subprocess.check_output([str(executable), "completions", shell], text=True)
+        (completions / filename).write_text(script, encoding="utf-8")
+
+
 def build_wallpaper_extension(bundle, staging, power_benchmark=False):
     sdk_version = subprocess.check_output(
         ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True,
@@ -151,8 +163,10 @@ def build(output, power_benchmark=False):
             executable = macos / name
             shutil.copy2(binaries / name, executable)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", executable], check=True)
+        build_completions(bundle, macos / "allpaper")
         build_wallpaper_extension(bundle, staging, power_benchmark)
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", bundle], check=True)
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle], check=True)
 
         destination = output / bundle.name
         if destination.exists() or destination.is_symlink():

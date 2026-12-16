@@ -21,7 +21,7 @@ Native Swift and AVFoundation desktop and lock-screen wallpaper playback with on
 ## Operating Context
 
 - Runs on Apple Silicon Macs (macOS 13+ for desktop playback; macOS 26–27 for the `com.apple.wallpaper` lock-screen extension).
-- Installed via Homebrew (`brew install gridness/oosama/allpaper`) or built from source via `python3 scripts/build_app.py`.
+- Installed via Homebrew cask (`brew install --cask gridness/oosama/allpaper`) or built from source via `python3 scripts/build_app.py`.
 - Lives in the menu bar (`LSUIElement = true`, `.accessory` activation policy) and in the terminal (`allpaper set|pause|resume|status|clear|lock-screen|quit`).
 - App icon appears in Finder, Spotlight, Activity Monitor, System Settings (Login Items), and `NSAlert` error dialogs; menu bar keeps the system SF Symbol `photo.on.rectangle.angled`.
 

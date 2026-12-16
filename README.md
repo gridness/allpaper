@@ -5,9 +5,12 @@ Allpaper plays a local GIF, MP4, or MOV behind your macOS desktop icons. It runs
 ## Install
 
 ```sh
-brew install gridness/oosama/allpaper
+brew install --cask gridness/oosama/allpaper
+xattr -dr com.apple.quarantine /Applications/Allpaper.app
 allpaper start
 ```
+
+This installs `/Applications/Allpaper.app`, the `allpaper` CLI, and shell completions for Bash, Zsh, and Fish. Because builds are ad-hoc signed without an Apple Developer certificate, clearing the quarantine attribute avoids Gatekeeper prompts on first launch. You can also open Allpaper from Applications or Spotlight, or download the DMG from [GitHub Releases](https://github.com/gridness/allpaper/releases).
 
 Open the Allpaper menu bar icon to choose a wallpaper, pause or resume it, or return to your system wallpaper. Allpaper remembers your last selection and pause state. Quit Allpaper to reveal your system wallpaper.
 
@@ -28,7 +31,7 @@ allpaper quit
 
 `set` launches Allpaper if needed. `clear` restores the system wallpaper and forgets the selection. The menu and CLI control the same app, so changes made in either are reflected in both.
 
-Homebrew generates and installs Tab completions for Bash, Zsh, and Fish. To generate a script for a manual installation, run `allpaper completions bash`, `allpaper completions zsh`, or `allpaper completions fish`.
+The Homebrew cask installs Tab completions for Bash, Zsh, and Fish. To generate a script for a manual installation, run `allpaper completions bash`, `allpaper completions zsh`, or `allpaper completions fish`.
 
 ## Lock screen
 
@@ -52,6 +55,7 @@ Install Apple's Command Line Tools or Xcode with Swift 6, then run the following
 
 ```sh
 python3 scripts/build_app.py
+python3 scripts/package_dmg.py
 open dist/Allpaper.app
 dist/Allpaper.app/Contents/MacOS/allpaper --help
 ```
