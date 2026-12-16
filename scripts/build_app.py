@@ -13,6 +13,57 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def build_icons(bundle, staging):
+    resources = bundle / "Contents" / "Resources"
+    resources.mkdir(parents=True, exist_ok=True)
+
+    iconset = ROOT / "Resources" / "AppIcon.iconset"
+    if iconset.is_dir():
+        subprocess.run([
+            "/usr/bin/iconutil", "--convert", "icns",
+            str(iconset), "--output", str(resources / "AppIcon.icns"),
+        ], check=True)
+
+    icon_bundle = ROOT / "Resources" / "Allpaper.icon"
+    if not icon_bundle.is_dir():
+        return
+    sdk_version = subprocess.check_output(
+        ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True,
+    ).strip()
+    if int(sdk_version.split(".")[0]) < 26:
+        return
+    actool_lookup = subprocess.run(
+        ["/usr/bin/xcrun", "--find", "actool"], capture_output=True, text=True,
+    )
+    if actool_lookup.returncode != 0:
+        return
+    actool = actool_lookup.stdout.strip()
+    partial_plist = staging / "icon-info.plist"
+    subprocess.run([
+        actool, str(icon_bundle),
+        "--compile", str(resources),
+        "--output-format", "human-readable-text",
+        "--notices", "--warnings", "--errors",
+        "--output-partial-info-plist", str(partial_plist),
+        "--app-icon", "Allpaper",
+        "--include-all-app-icons",
+        "--enable-on-demand-resources", "NO",
+        "--enable-icon-stack-fallback-generation=disabled",
+        "--development-region", "en",
+        "--target-device", "mac",
+        "--minimum-deployment-target", "26.0",
+        "--platform", "macosx",
+    ], check=True)
+    if partial_plist.is_file():
+        info_path = bundle / "Contents" / "Info.plist"
+        info = plistlib.loads(info_path.read_bytes())
+        icon_info = plistlib.loads(partial_plist.read_bytes())
+        # Preserve CFBundleIconFile = AppIcon for macOS 13-25 fallback; only adopt CFBundleIconName for Assets.car.
+        if "CFBundleIconName" in icon_info:
+            info["CFBundleIconName"] = icon_info["CFBundleIconName"]
+        info_path.write_bytes(plistlib.dumps(info))
+
+
 def build_wallpaper_extension(bundle, staging, power_benchmark=False):
     sdk_version = subprocess.check_output(
         ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True,
@@ -95,6 +146,7 @@ def build(output, power_benchmark=False):
         macos = bundle / "Contents" / "MacOS"
         macos.mkdir(parents=True)
         shutil.copy2(ROOT / "Info.plist", macos.parent / "Info.plist")
+        build_icons(bundle, staging)
         for name in ("AllpaperApp", "allpaper"):
             executable = macos / name
             shutil.copy2(binaries / name, executable)

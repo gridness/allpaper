@@ -1,0 +1,88 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.86667,0.84314,0.78824,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.78431,0.75294,0.69020,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Front Frame",
+      "blend-mode": "multiply",
+      "layers": [
+        {
+          "name": "cobalt-frame",
+          "image-name": "cobalt-frame.png",
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.22
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.12
+      }
+    },
+    {
+      "name": "Back Frame",
+      "blend-mode": "multiply",
+      "layers": [
+        {
+          "name": "rose-frame",
+          "image-name": "rose-frame.png",
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.18
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      }
+    },
+    {
+      "name": "Paper Grain",
+      "layers": [
+        {
+          "name": "paper-grain",
+          "image-name": "paper-grain.png",
+          "glass": false
+        }
+      ],
+      "opacity-specializations": [
+        {
+          "value": 0.65
+        },
+        {
+          "appearance": "dark",
+          "value": 0.5
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.0
+      },
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
