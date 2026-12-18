@@ -17,6 +17,9 @@ jobs:
   release:
     runs-on: macos-26
     timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.publish.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -67,22 +70,137 @@ jobs:
         run: python3 scripts/package_dmg.py --app dist/Allpaper.app --output dist
 
       - name: Publish GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          VERSION="${{ steps.version.outputs.version }}"
           DMG_NAME="Allpaper_${VERSION}_arm64.dmg"
           DMG="dist/${DMG_NAME}"
           SHA="${DMG}.sha256"
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            if [[ "${{ github.event_name }}" != "workflow_dispatch" ]] && gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -qx "${DMG_NAME}"; then
+            if [[ "${EVENT_NAME}" != "workflow_dispatch" ]] && gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -qx "${DMG_NAME}"; then
               echo "Release asset ${DMG_NAME} already published for ${TAG}; keeping existing checksum."
-              exit 0
+              DIGEST="$(gh release view "${TAG}" --json assets | jq -r --arg name "${DMG_NAME}" '.assets[] | select(.name == $name) | .digest // empty')"
+              if [[ "${DIGEST}" == sha256:* ]]; then
+                SHA256="${DIGEST#sha256:}"
+              else
+                SHA256="$(gh release download "${TAG}" --pattern "${DMG_NAME}.sha256" --output - | awk '{print $1}')"
+              fi
+            else
+              gh release upload "${TAG}" "${DMG}" "${SHA}" --clobber
+              SHA256="$(awk '{print $1}' "${SHA}")"
             fi
-            gh release upload "${TAG}" "${DMG}" "${SHA}" --clobber
           else
             gh release create "${TAG}" "${DMG}" "${SHA}" \
               --title "Allpaper ${TAG}" \
               --generate-notes
+            SHA256="$(awk '{print $1}' "${SHA}")"
           fi
+          if [[ ! "${SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Could not resolve a valid SHA256 for ${DMG_NAME}: ${SHA256}" >&2
+            exit 1
+          fi
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+
+  update-cask:
+    needs: release
+    if: github.repository == 'gridness/allpaper'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    concurrency:
+      group: update-homebrew-cask
+      cancel-in-progress: false
+    steps:
+      - name: Check tap token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "${HOMEBREW_TAP_TOKEN}" ]]; then
+            echo "::error::Missing HOMEBREW_TAP_TOKEN secret (needs Contents: write on gridness/homebrew-oosama)."
+            exit 1
+          fi
+
+      - name: Check out tap
+        uses: actions/checkout@v4
+        with:
+          repository: gridness/homebrew-oosama
+          ref: main
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          fetch-depth: 0
+
+      - name: Update cask
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          sha256 = os.environ["SHA256"]
+
+          version_pattern = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}"
+          if not re.fullmatch(version_pattern, version):
+              print(f"Skipping Homebrew cask update for non-stable version {version!r}.")
+              raise SystemExit(0)
+          if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+              raise SystemExit(f"Invalid SHA256: {sha256!r}")
+
+          def parse_version(raw):
+              parts = [int(part) for part in raw.split(".")]
+              return tuple((*parts, 0, 0)[:3])
+
+          cask_path = Path("Casks/allpaper.rb")
+          cask = cask_path.read_text(encoding="utf-8")
+
+          version_re = rf'^  version "({version_pattern})"$'
+          sha_re = r'^  sha256 "([0-9a-f]{64})"$'
+          version_match = re.search(version_re, cask, re.MULTILINE)
+          sha_match = re.search(sha_re, cask, re.MULTILINE)
+          if version_match is None or sha_match is None:
+              raise SystemExit("Could not find version and sha256 in Casks/allpaper.rb.")
+
+          current_version = version_match[1]
+          current_sha = sha_match[1]
+          if parse_version(version) < parse_version(current_version):
+              print(f"Skipping Homebrew cask update: {version} is older than {current_version}.")
+              raise SystemExit(0)
+          if version == current_version and sha256 == current_sha:
+              print(f"Casks/allpaper.rb is already at {version} ({sha256}).")
+              raise SystemExit(0)
+
+          updated = re.sub(version_re, f'  version "{version}"', cask, count=1, flags=re.MULTILINE)
+          updated = re.sub(sha_re, f'  sha256 "{sha256}"', updated, count=1, flags=re.MULTILINE)
+          cask_path.write_text(updated, encoding="utf-8")
+          print(f"Updated Casks/allpaper.rb from {current_version} to {version}.")
+          PY
+          ruby -c Casks/allpaper.rb
+
+      - name: Commit and push update
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          git add Casks/allpaper.rb
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "allpaper ${VERSION}"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+          done
+
+          echo "::error::Could not push the Allpaper cask update to main."
+          exit 1
