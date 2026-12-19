@@ -33,6 +33,22 @@ allpaper quit
 
 The Homebrew cask installs Tab completions for Bash, Zsh, and Fish. To generate a script for a manual installation, run `allpaper completions bash`, `allpaper completions zsh`, or `allpaper completions fish`.
 
+## Agent skill
+
+Allpaper includes an agent skill at [`skills/allpaper/SKILL.md`](skills/allpaper/SKILL.md). Give your coding agent a static image or prompt, and it inspects the image, suggests subtle loopable motions for you to pick from, renders a muted HEVC or H.264 video tuned for Apple Silicon hardware decoding, and applies it with `allpaper set`.
+
+Install it with the [Skills CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add gridness/allpaper
+```
+
+Or print the bundled copy directly from the installed CLI:
+
+```sh
+mkdir -p ~/.agents/skills/allpaper && allpaper --skill > ~/.agents/skills/allpaper/SKILL.md
+```
+
 ## Lock screen
 
 On macOS 26 and 27, turn on **Animate on Lock Screen** in the menu bar or run `allpaper lock-screen on`. It is off by default. Allpaper's wallpaper extension uses one playback timeline for the desktop and lock screen so locking and unlocking can continue from the current frame. Run `allpaper lock-screen status` to check whether the renderer is ready.

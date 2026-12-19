@@ -46,6 +46,17 @@ struct AllpaperCLI {
             }
             print(shell.script)
             return
+        case .skill:
+            // ASVS 2.2.1. Read the fixed bundled skill file without user-supplied paths.
+            guard arguments.count == 1 else { throw CLIError.usage }
+            guard let bundle = Bundle(url: try appURL()),
+                  let url = bundle.url(forResource: "SKILL", withExtension: "md", subdirectory: "skills/allpaper"),
+                  let data = try? Data(contentsOf: url)
+            else {
+                throw CLIError.message("The bundled agent skill file is missing from Allpaper.app.")
+            }
+            try FileHandle.standardOutput.write(contentsOf: data)
+            return
         default:
             break
         }

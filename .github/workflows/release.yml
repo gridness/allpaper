@@ -65,6 +65,8 @@ jobs:
           diff -u <("${CLI}" completions bash) "${APP}/Contents/Resources/completions/allpaper.bash"
           diff -u <("${CLI}" completions zsh) "${APP}/Contents/Resources/completions/_allpaper"
           diff -u <("${CLI}" completions fish) "${APP}/Contents/Resources/completions/allpaper.fish"
+          diff -u <("${CLI}" --skill) "${APP}/Contents/Resources/skills/allpaper/SKILL.md"
+          diff -u <("${CLI}" --skill) skills/allpaper/SKILL.md
 
       - name: Package DMG
         run: python3 scripts/package_dmg.py --app dist/Allpaper.app --output dist

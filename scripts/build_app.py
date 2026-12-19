@@ -76,6 +76,15 @@ def build_completions(bundle, executable):
         (completions / filename).write_text(script, encoding="utf-8")
 
 
+def build_skill(bundle):
+    source = ROOT / "skills" / "allpaper" / "SKILL.md"
+    if not source.is_file():
+        raise SystemExit(f"Missing bundled skill file: {source}")
+    destination = bundle / "Contents" / "Resources" / "skills" / "allpaper"
+    destination.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination / "SKILL.md")
+
+
 def build_wallpaper_extension(bundle, staging, power_benchmark=False):
     sdk_version = subprocess.check_output(
         ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True,
@@ -164,6 +173,7 @@ def build(output, power_benchmark=False):
             shutil.copy2(binaries / name, executable)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", executable], check=True)
         build_completions(bundle, macos / "allpaper")
+        build_skill(bundle)
         build_wallpaper_extension(bundle, staging, power_benchmark)
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", bundle], check=True)
         subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle], check=True)

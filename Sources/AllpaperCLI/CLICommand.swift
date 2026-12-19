@@ -5,7 +5,7 @@ import Foundation
 
 enum CLICommand: String, CaseIterable {
     case start, set, lockScreen = "lock-screen", pause, resume, clear, status, quit
-    case completions, version = "--version", help, shortHelp = "-h", longHelp = "--help"
+    case completions, skill = "--skill", version = "--version", help, shortHelp = "-h", longHelp = "--help"
 
     var summary: String {
         switch self {
@@ -18,6 +18,7 @@ enum CLICommand: String, CaseIterable {
         case .status: "Show the app and playback status"
         case .quit: "Quit the menu bar app"
         case .completions: "Generate shell completions"
+        case .skill: "Print the agent skill file"
         case .version: "Show the Allpaper version"
         case .help, .shortHelp, .longHelp: "Show command help"
         }
