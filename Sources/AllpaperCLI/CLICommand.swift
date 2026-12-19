@@ -5,7 +5,7 @@ import Foundation
 
 enum CLICommand: String, CaseIterable {
     case start, set, lockScreen = "lock-screen", pause, resume, clear, status, quit
-    case completions, skill = "--skill", version = "--version", help, shortHelp = "-h", longHelp = "--help"
+    case completions, skill, skillFlag = "--skill", version = "--version", help, shortHelp = "-h", longHelp = "--help"
 
     var summary: String {
         switch self {
@@ -18,7 +18,8 @@ enum CLICommand: String, CaseIterable {
         case .status: "Show the app and playback status"
         case .quit: "Quit the menu bar app"
         case .completions: "Generate shell completions"
-        case .skill: "Print the agent skill file"
+        case .skill: "Install, uninstall, or print the agent skill"
+        case .skillFlag: "Print the agent skill file"
         case .version: "Show the Allpaper version"
         case .help, .shortHelp, .longHelp: "Show command help"
         }
@@ -42,10 +43,11 @@ enum CLICommand: String, CaseIterable {
             case .set: title = "\(command.rawValue) <file>"
             case .lockScreen: title = "\(command.rawValue) \(LockScreenMode.allCases.map(\.rawValue).joined(separator: "|"))"
             case .completions: title = "\(command.rawValue) <bash|zsh|fish>"
+            case .skill: title = "\(command.rawValue) \(SkillAction.allCases.map(\.rawValue).joined(separator: "|"))"
             case .help: title = "help, -h, --help"
             default: title = command.rawValue
             }
-            return "  \(title.padding(toLength: 28, withPad: " ", startingAt: 0))\(command.summary)"
+            return "  \(title.padding(toLength: 32, withPad: " ", startingAt: 0))\(command.summary)"
         }
         return "Usage: allpaper <command>\n\n" + lines.joined(separator: "\n")
     }

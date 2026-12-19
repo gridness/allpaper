@@ -9,6 +9,7 @@ enum ShellCompletion: String, CaseIterable {
         let commands = CLICommand.allCases
         let modes = LockScreenMode.allCases.map(\.rawValue).joined(separator: " ")
         let shells = Self.allCases.map(\.rawValue).joined(separator: " ")
+        let skillActions = SkillAction.allCases.map(\.rawValue).joined(separator: " ")
         switch self {
         case .bash:
             let names = commands.map(\.rawValue).joined(separator: " ")
@@ -22,6 +23,7 @@ enum ShellCompletion: String, CaseIterable {
                     2:set) arguments=(-f) ;;
                     2:lock-screen) arguments=(-W '\(modes)') ;;
                     2:completions) arguments=(-W '\(shells)') ;;
+                    2:skill) arguments=(-W '\(skillActions)') ;;
                     *) return ;;
                 esac
                 while IFS= read -r candidate; do
@@ -49,6 +51,7 @@ enum ShellCompletion: String, CaseIterable {
                         set) _files ;;
                         lock-screen) compadd -- \(modes) ;;
                         completions) compadd -- \(shells) ;;
+                        skill) compadd -- \(skillActions) ;;
                     esac
                     ;;
             esac
@@ -80,6 +83,7 @@ enum ShellCompletion: String, CaseIterable {
             complete -c allpaper -n '__allpaper_after set' -F
             complete -c allpaper -n '__allpaper_after lock-screen' -a '\(modes)'
             complete -c allpaper -n '__allpaper_after completions' -a '\(shells)'
+            complete -c allpaper -n '__allpaper_after skill' -a '\(skillActions)'
             """
         }
     }

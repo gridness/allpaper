@@ -37,16 +37,19 @@ The Homebrew cask installs Tab completions for Bash, Zsh, and Fish. To generate 
 
 Allpaper includes an agent skill at [`skills/allpaper/SKILL.md`](skills/allpaper/SKILL.md). Give your coding agent a static image or prompt, and it inspects the image, suggests subtle loopable motions for you to pick from, renders a muted HEVC or H.264 video tuned for Apple Silicon hardware decoding, and applies it with `allpaper set`.
 
-Install it with the [Skills CLI](https://github.com/vercel-labs/skills):
+Install or remove it directly from the CLI (defaults to `~/.agents/skills/allpaper/SKILL.md`):
+
+```sh
+allpaper skill install
+allpaper skill uninstall
+```
+
+Pass `--dir <path>` to target another skill directory (for example `allpaper skill install --dir ~/.claude/skills` or `--dir .agents/skills`), and pass `--force` to replace an existing file or symlink. To inspect the bundled file without writing it, run `allpaper skill print` (or `allpaper --skill`).
+
+You can also install it with the [Skills CLI](https://github.com/vercel-labs/skills):
 
 ```sh
 npx skills add gridness/allpaper
-```
-
-Or print the bundled copy directly from the installed CLI:
-
-```sh
-mkdir -p ~/.agents/skills/allpaper && allpaper --skill > ~/.agents/skills/allpaper/SKILL.md
 ```
 
 ## Lock screen

@@ -67,6 +67,13 @@ jobs:
           diff -u <("${CLI}" completions fish) "${APP}/Contents/Resources/completions/allpaper.fish"
           diff -u <("${CLI}" --skill) "${APP}/Contents/Resources/skills/allpaper/SKILL.md"
           diff -u <("${CLI}" --skill) skills/allpaper/SKILL.md
+          diff -u <("${CLI}" skill print) skills/allpaper/SKILL.md
+          SKILL_TMP="$(mktemp -d)"
+          trap 'rm -rf "${SKILL_TMP}"' EXIT
+          "${CLI}" skill install --dir "${SKILL_TMP}" >/dev/null
+          diff -u "${SKILL_TMP}/allpaper/SKILL.md" skills/allpaper/SKILL.md
+          "${CLI}" skill uninstall --dir "${SKILL_TMP}" >/dev/null
+          test ! -e "${SKILL_TMP}/allpaper"
 
       - name: Package DMG
         run: python3 scripts/package_dmg.py --app dist/Allpaper.app --output dist
