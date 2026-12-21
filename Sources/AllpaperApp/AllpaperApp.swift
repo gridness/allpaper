@@ -27,10 +27,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var selection: URL?
     private var changeID = 0
     private var server: ControlServer?
+    private var updater: UpdaterController?
     private var statusItem: NSStatusItem?
     private var pauseItem: NSMenuItem?
     private var clearItem: NSMenuItem?
     private var lockScreenItem: NSMenuItem?
+    private var checkForUpdatesItem: NSMenuItem?
+    private var automaticUpdatesItem: NSMenuItem?
     private var openPanel: NSOpenPanel?
 
     private var lockScreenEnabled: Bool { preferences.bool(forKey: lockScreenKey) }
@@ -63,6 +66,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             wallpaper.useNativeRenderer(lockScreen.active)
             updateMenu()
         }
+        let updaterController = UpdaterController()
+        updaterController.onStateChange = { [weak self] in
+            self?.updateMenu()
+        }
+        updater = updaterController
         installMenu()
         if let path = preferences.string(forKey: pathKey) {
             let change = changeID
@@ -102,8 +110,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let pause = NSMenuItem(title: "Pause", action: #selector(togglePause), keyEquivalent: "")
         let lock = NSMenuItem(title: "Animate on Lock Screen", action: #selector(toggleLockScreen), keyEquivalent: "")
         let clear = NSMenuItem(title: "Use System Wallpaper", action: #selector(clearFromMenu), keyEquivalent: "")
+        let checkForUpdates = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        let automaticUpdates = NSMenuItem(title: "Automatically Check for Updates", action: #selector(toggleAutomaticUpdates), keyEquivalent: "")
         let quit = NSMenuItem(title: "Quit Allpaper", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         for item in [choose, pause, lock, clear] {
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        for item in [checkForUpdates, automaticUpdates] {
             item.target = self
             menu.addItem(item)
         }
@@ -115,6 +130,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         pauseItem = pause
         lockScreenItem = lock
         clearItem = clear
+        checkForUpdatesItem = checkForUpdates
+        automaticUpdatesItem = automaticUpdates
         updateMenu()
     }
 
@@ -125,6 +142,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         lockScreenItem?.state = lockScreenEnabled ? .on : .off
         lockScreenItem?.isEnabled = LockScreenWallpaper.supported
         lockScreenItem?.toolTip = lockScreenStatus
+        checkForUpdatesItem?.isEnabled = updater?.canCheckForUpdates ?? false
+        automaticUpdatesItem?.isEnabled = updater?.isAvailable ?? false
+        automaticUpdatesItem?.state = (updater?.automaticallyChecksForUpdates ?? false) ? .on : .off
     }
 
     @objc private func chooseWallpaper() {
@@ -162,6 +182,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleLockScreen() { perform { try setLockScreen(!lockScreenEnabled) } }
 
     @objc private func clearFromMenu() { perform { try clearWallpaper() } }
+
+    @objc private func checkForUpdates() { updater?.checkForUpdates() }
+
+    @objc private func toggleAutomaticUpdates() {
+        guard let updater else { return }
+        updater.automaticallyChecksForUpdates.toggle()
+    }
 
     private func setPaused(_ paused: Bool) throws {
         guard paused != wallpaper.paused else { return }

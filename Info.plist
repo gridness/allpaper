@@ -13,14 +13,22 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.4.0</string>
+    <string>1.4.0</string><!-- x-release-please-version -->
     <key>CFBundleVersion</key>
-    <string>11</string>
+    <string>1.4.0</string><!-- x-release-please-version -->
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>SUFeedURL</key>
+    <string>https://github.com/gridness/allpaper/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>/xgfS2tjmOHPKHdG0dAJ4zlMkiwu8S1VxhbOSqKO70A=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUAllowsAutomaticUpdates</key>
     <true/>
 </dict>
 </plist>

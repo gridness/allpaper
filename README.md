@@ -12,7 +12,7 @@ allpaper start
 
 This installs `/Applications/Allpaper.app`, the `allpaper` CLI, and shell completions for Bash, Zsh, and Fish. Because builds are ad-hoc signed without an Apple Developer certificate, clearing the quarantine attribute avoids Gatekeeper prompts on first launch. You can also open Allpaper from Applications or Spotlight, or download the DMG from [GitHub Releases](https://github.com/gridness/allpaper/releases).
 
-Open the Allpaper menu bar icon to choose a wallpaper, pause or resume it, or return to your system wallpaper. Allpaper remembers your last selection and pause state. Quit Allpaper to reveal your system wallpaper.
+Open the Allpaper menu bar icon to choose a wallpaper, pause or resume it, check for updates, or return to your system wallpaper. Allpaper checks for EdDSA-signed updates automatically via Sparkle and remembers your last selection and pause state. Quit Allpaper to reveal your system wallpaper.
 
 ## Command line
 

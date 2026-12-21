@@ -142,18 +142,60 @@ def build_wallpaper_extension(bundle, staging, power_benchmark=False):
     ], check=True)
 
 
+def find_sparkle_framework(binaries, swift_scratch):
+    direct = binaries / "Sparkle.framework"
+    if direct.is_dir():
+        return direct
+    for candidate in sorted(swift_scratch.glob("artifacts/**/Sparkle.xcframework/macos-*/Sparkle.framework")):
+        if candidate.is_dir():
+            return candidate
+    raise SystemExit(f"Could not locate Sparkle.framework in {binaries} or {swift_scratch}.")
+
+
+def embed_sparkle(bundle, binaries, swift_scratch):
+    sparkle_src = find_sparkle_framework(binaries, swift_scratch)
+    frameworks = bundle / "Contents" / "Frameworks"
+    frameworks.mkdir(parents=True, exist_ok=True)
+    sparkle_dst = frameworks / "Sparkle.framework"
+    subprocess.run(["/usr/bin/ditto", str(sparkle_src), str(sparkle_dst)], check=True)
+
+    # Ad-hoc sign nested Sparkle components inside-out without clobbering XPC bundle identifiers.
+    sparkle_b = sparkle_dst / "Versions" / "B"
+    for nested in (
+        sparkle_b / "XPCServices" / "Installer.xpc",
+        sparkle_b / "XPCServices" / "Downloader.xpc",
+        sparkle_b / "Autoupdate",
+        sparkle_b / "Updater.app",
+        sparkle_dst,
+    ):
+        if nested.exists():
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(nested)], check=True)
+
+
+def ensure_frameworks_rpath(executable):
+    rpath = "@executable_path/../Frameworks"
+    load_cmds = subprocess.check_output(["/usr/bin/otool", "-l", str(executable)], text=True)
+    if rpath not in load_cmds:
+        subprocess.run(
+            ["/usr/bin/install_name_tool", "-add_rpath", rpath, str(executable)],
+            check=True,
+        )
+
+
 def build(output, power_benchmark=False):
     if platform.machine() != "arm64":
         raise SystemExit("Build Allpaper in a native arm64 shell on an Apple Silicon Mac.")
+    subprocess.run(["/usr/bin/plutil", "-lint", str(ROOT / "Info.plist")], check=True, stdout=subprocess.DEVNULL)
     output.mkdir(parents=True, exist_ok=True)
     # ASVS 5.3.2. Bundle paths use fixed names inside a generated build directory.
     with TemporaryDirectory(prefix="allpaper-build-", dir=output) as staging:
         staging = Path(staging)
+        swift_scratch = staging / "swift"
         # ASVS 1.2.5. Pass paths as arguments without evaluating shell code.
         swift_build = [
             "/usr/bin/xcrun", "swift", "build", "--configuration", "release",
             "--arch", "arm64",
-            "--build-system", "native", "--scratch-path", str(staging / "swift"),
+            "--build-system", "native", "--scratch-path", str(swift_scratch),
             "--disable-sandbox", "-Xswiftc", "-gnone",
         ]
         if power_benchmark:
@@ -168,9 +210,12 @@ def build(output, power_benchmark=False):
         macos.mkdir(parents=True)
         shutil.copy2(ROOT / "Info.plist", macos.parent / "Info.plist")
         build_icons(bundle, staging)
+        embed_sparkle(bundle, binaries, swift_scratch)
         for name in ("AllpaperApp", "allpaper"):
             executable = macos / name
             shutil.copy2(binaries / name, executable)
+            if name == "AllpaperApp":
+                ensure_frameworks_rpath(executable)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", executable], check=True)
         build_completions(bundle, macos / "allpaper")
         build_skill(bundle)
