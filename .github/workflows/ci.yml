@@ -2,12 +2,32 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "CHANGELOG.md"
+      - "DESIGN.md"
+      - "PRODUCT.md"
+      - "LICENSE"
+      - "docs/**"
+      - ".impeccable/**"
   push:
     branches:
       - main
+    paths-ignore:
+      - "README.md"
+      - "CHANGELOG.md"
+      - "DESIGN.md"
+      - "PRODUCT.md"
+      - "LICENSE"
+      - "docs/**"
+      - ".impeccable/**"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-verify:
@@ -16,9 +36,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Get Swift version
+        id: swift-version
+        run: echo "hash=$(swift --version | shasum -a 256 | awk '{print $1}' | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-release-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**') }}
+          restore-keys: |
+            swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-release-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+
       - name: Build and verify app bundle
         run: |
-          python3 scripts/build_app.py --output dist
+          python3 scripts/build_app.py --output dist --scratch-path .build
           APP="dist/Allpaper.app"
           CLI="${APP}/Contents/MacOS/allpaper"
           EXPECTED="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import platform
 import plistlib
@@ -85,7 +86,7 @@ def build_skill(bundle):
     shutil.copy2(source, destination / "SKILL.md")
 
 
-def build_wallpaper_extension(bundle, staging, power_benchmark=False):
+def build_wallpaper_extension(bundle, staging, module_cache_dir, power_benchmark=False):
     sdk_version = subprocess.check_output(
         ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True,
     ).strip()
@@ -100,13 +101,14 @@ def build_wallpaper_extension(bundle, staging, power_benchmark=False):
     extension = bundle / "Contents" / "Extensions" / f"{name}.appex"
     macos = extension / "Contents" / "MacOS"
     macos.mkdir(parents=True)
+    module_cache_dir.mkdir(parents=True, exist_ok=True)
     swift_flags = ["-DALLPAPER_POWER_BENCHMARK"] if power_benchmark else []
     subprocess.run([
         "/usr/bin/xcrun", "--sdk", "macosx", "swiftc",
         "-O", "-gnone", "-parse-as-library", "-application-extension",
         "-target", "arm64-apple-macosx26.0",
         *swift_flags,
-        "-module-cache-path", str(staging / "extension-modules"),
+        "-module-cache-path", str(module_cache_dir),
         "-module-name", name, "-import-objc-header", str(source / "WallpaperBridge.h"),
         # Use the system extension entry point to initialize ExtensionFoundation
         # before it calls the Swift AppExtension entry point.
@@ -182,7 +184,25 @@ def ensure_frameworks_rpath(executable):
         )
 
 
-def build(output, power_benchmark=False):
+def run_swift_build(swift_scratch, configuration, power_benchmark=False):
+    # ASVS 1.2.5. Pass paths as arguments without evaluating shell code.
+    swift_build = [
+        "/usr/bin/xcrun", "swift", "build", "--configuration", configuration,
+        "--arch", "arm64",
+        "--build-system", "native", "--scratch-path", str(swift_scratch),
+        "--disable-sandbox", "--disable-index-store",
+    ]
+    if configuration == "release":
+        swift_build.extend(["-Xswiftc", "-gnone"])
+    if power_benchmark:
+        swift_build.extend(["-Xswiftc", "-DALLPAPER_POWER_BENCHMARK"])
+    subprocess.run(swift_build, cwd=ROOT, check=True)
+    return Path(subprocess.check_output(
+        swift_build + ["--show-bin-path"], cwd=ROOT, text=True,
+    ).strip())
+
+
+def build(output, power_benchmark=False, scratch_path=None, configuration="release"):
     if platform.machine() != "arm64":
         raise SystemExit("Build Allpaper in a native arm64 shell on an Apple Silicon Mac.")
     subprocess.run(["/usr/bin/plutil", "-lint", str(ROOT / "Info.plist")], check=True, stdout=subprocess.DEVNULL)
@@ -190,26 +210,25 @@ def build(output, power_benchmark=False):
     # ASVS 5.3.2. Bundle paths use fixed names inside a generated build directory.
     with TemporaryDirectory(prefix="allpaper-build-", dir=output) as staging:
         staging = Path(staging)
-        swift_scratch = staging / "swift"
-        # ASVS 1.2.5. Pass paths as arguments without evaluating shell code.
-        swift_build = [
-            "/usr/bin/xcrun", "swift", "build", "--configuration", "release",
-            "--arch", "arm64",
-            "--build-system", "native", "--scratch-path", str(swift_scratch),
-            "--disable-sandbox", "-Xswiftc", "-gnone",
-        ]
-        if power_benchmark:
-            swift_build.extend(["-Xswiftc", "-DALLPAPER_POWER_BENCHMARK"])
-        subprocess.run(swift_build, cwd=ROOT, check=True)
-        binaries = Path(subprocess.check_output(
-            swift_build + ["--show-bin-path"], cwd=ROOT, text=True,
-        ).strip())
+        swift_scratch = scratch_path.resolve() if scratch_path else staging / "swift"
+        ext_module_cache = swift_scratch / "extension-modules"
 
         bundle = staging / "Allpaper.app"
         macos = bundle / "Contents" / "MacOS"
         macos.mkdir(parents=True)
         shutil.copy2(ROOT / "Info.plist", macos.parent / "Info.plist")
-        build_icons(bundle, staging)
+
+        # Run independent build phases concurrently: SwiftPM targets, icon/Assets.car compilation, and appex.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            swift_future = pool.submit(run_swift_build, swift_scratch, configuration, power_benchmark)
+            icons_future = pool.submit(build_icons, bundle, staging)
+            ext_future = pool.submit(
+                build_wallpaper_extension, bundle, staging, ext_module_cache, power_benchmark,
+            )
+            binaries = swift_future.result()
+            icons_future.result()
+            ext_future.result()
+
         embed_sparkle(bundle, binaries, swift_scratch)
         for name in ("AllpaperApp", "allpaper"):
             executable = macos / name
@@ -219,7 +238,6 @@ def build(output, power_benchmark=False):
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", executable], check=True)
         build_completions(bundle, macos / "allpaper")
         build_skill(bundle)
-        build_wallpaper_extension(bundle, staging, power_benchmark)
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", bundle], check=True)
         subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle], check=True)
 
@@ -233,9 +251,11 @@ def build(output, power_benchmark=False):
 def main():
     parser = argparse.ArgumentParser(description="Build and ad-hoc sign Allpaper.app.")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument("--scratch-path", type=Path, default=None, help="Persistent SwiftPM scratch path for build caching.")
+    parser.add_argument("--configuration", choices=("release", "debug"), default="release")
     parser.add_argument("--power-benchmark", action="store_true", help="Enable the static-frame test fixture.")
     args = parser.parse_args()
-    build(args.output.resolve(), args.power_benchmark)
+    build(args.output.resolve(), args.power_benchmark, args.scratch_path, args.configuration)
 
 
 if __name__ == "__main__":
