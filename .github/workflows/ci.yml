@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and verify app bundle
+        run: |
+          python3 scripts/build_app.py --output dist
+          APP="dist/Allpaper.app"
+          CLI="${APP}/Contents/MacOS/allpaper"
+          EXPECTED="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+
+          codesign --verify --deep --strict "${APP}"
+          test -d "${APP}/Contents/Frameworks/Sparkle.framework"
+          test -d "${APP}/Contents/Extensions/AllpaperWallpaperExtension.appex"
+          test -f "${APP}/Contents/Resources/AppIcon.icns"
+          test -f "${APP}/Contents/Resources/Assets.car"
+
+          ACTUAL="$("${CLI}" --version)"
+          if [[ "${ACTUAL}" != "${EXPECTED}" ]]; then
+            echo "CLI version (${ACTUAL}) does not match expected (${EXPECTED})." >&2
+            exit 1
+          fi
+
+          "${CLI}" --help >/dev/null
+          diff -u <("${CLI}" completions bash) "${APP}/Contents/Resources/completions/allpaper.bash"
+          diff -u <("${CLI}" completions zsh) "${APP}/Contents/Resources/completions/_allpaper"
+          diff -u <("${CLI}" completions fish) "${APP}/Contents/Resources/completions/allpaper.fish"
+          diff -u <("${CLI}" --skill) "${APP}/Contents/Resources/skills/allpaper/SKILL.md"
+          diff -u <("${CLI}" --skill) skills/allpaper/SKILL.md
+          diff -u <("${CLI}" skill print) skills/allpaper/SKILL.md
+
+          SKILL_TMP="$(mktemp -d)"
+          trap 'rm -rf "${SKILL_TMP}"' EXIT
+          "${CLI}" skill install --dir "${SKILL_TMP}" >/dev/null
+          diff -u "${SKILL_TMP}/allpaper/SKILL.md" skills/allpaper/SKILL.md
+          "${CLI}" skill uninstall --dir "${SKILL_TMP}" >/dev/null
+          test ! -e "${SKILL_TMP}/allpaper"

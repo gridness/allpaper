@@ -2,55 +2,86 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 1.2.1)"
+        description: "Release version without leading v (e.g. 1.5.0)"
         required: true
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
-  release:
-    runs-on: macos-26
-    timeout-minutes: 20
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      release_created: ${{ steps.release.outputs.release_created }}
+      version: ${{ steps.release.outputs.version }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  build-and-publish:
+    needs: release-please
+    if: >-
+      always() &&
+      (
+        (github.event_name == 'push' && needs.release-please.outputs.release_created == 'true') ||
+        github.event_name == 'workflow_dispatch'
+      )
+    runs-on: macos-26
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
       sha256: ${{ steps.publish.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Resolve version
-        id: version
+      - name: Resolve release metadata
+        id: meta
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             VERSION="${{ github.event.inputs.version }}"
             TAG="v${VERSION}"
           else
-            TAG="${GITHUB_REF_NAME}"
-            VERSION="${TAG#v}"
-          fi
-          PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
-          if [[ "${PLIST_VERSION}" != "${VERSION}" ]]; then
-            echo "Info.plist version (${PLIST_VERSION}) does not match release version (${VERSION})." >&2
-            exit 1
+            VERSION="${{ needs.release-please.outputs.version }}"
+            TAG="${{ needs.release-please.outputs.tag_name }}"
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Build app bundle
-        run: python3 scripts/build_app.py --output dist
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && steps.meta.outputs.tag || github.ref }}
+          fetch-depth: 0
 
-      - name: Verify app bundle
+      - name: Verify repo version matches release
         run: |
+          EXPECTED="${{ steps.meta.outputs.version }}"
+          PLIST_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+          PLIST_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)"
+          if [[ "${PLIST_VER}" != "${EXPECTED}" || "${PLIST_BUILD}" != "${EXPECTED}" ]]; then
+            echo "Info.plist (${PLIST_VER} / ${PLIST_BUILD}) does not match release (${EXPECTED})." >&2
+            exit 1
+          fi
+
+      - name: Build and verify app bundle
+        run: |
+          python3 scripts/build_app.py --output dist
           APP="dist/Allpaper.app"
           CLI="${APP}/Contents/MacOS/allpaper"
-          EXPECTED="${{ steps.version.outputs.version }}"
+          EXPECTED="${{ steps.meta.outputs.version }}"
 
           codesign --verify --deep --strict "${APP}"
+          test -d "${APP}/Contents/Frameworks/Sparkle.framework"
           test -d "${APP}/Contents/Extensions/AllpaperWallpaperExtension.appex"
           test -f "${APP}/Contents/Resources/AppIcon.icns"
           test -f "${APP}/Contents/Resources/Assets.car"
@@ -68,6 +99,7 @@ jobs:
           diff -u <("${CLI}" --skill) "${APP}/Contents/Resources/skills/allpaper/SKILL.md"
           diff -u <("${CLI}" --skill) skills/allpaper/SKILL.md
           diff -u <("${CLI}" skill print) skills/allpaper/SKILL.md
+
           SKILL_TMP="$(mktemp -d)"
           trap 'rm -rf "${SKILL_TMP}"' EXIT
           "${CLI}" skill install --dir "${SKILL_TMP}" >/dev/null
@@ -78,50 +110,80 @@ jobs:
       - name: Package DMG
         run: python3 scripts/package_dmg.py --app dist/Allpaper.app --output dist
 
-      - name: Publish GitHub Release
+      - name: Sign DMG with Sparkle EdDSA and generate appcast.xml
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [[ -z "${SPARKLE_PRIVATE_KEY}" ]]; then
+            echo "::error::Missing SPARKLE_PRIVATE_KEY secret for Sparkle EdDSA signing."
+            exit 1
+          fi
+
+          DMG_NAME="Allpaper_${VERSION}_arm64.dmg"
+          DMG_PATH="dist/${DMG_NAME}"
+          SPARKLE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${SPARKLE_DIR}"' EXIT
+
+          curl -sL "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz" \
+            -o "${SPARKLE_DIR}/sparkle.tar.xz"
+          tar -xf "${SPARKLE_DIR}/sparkle.tar.xz" -C "${SPARKLE_DIR}" bin/sign_update
+
+          SIGN_OUT="$(printf '%s' "${SPARKLE_PRIVATE_KEY}" | "${SPARKLE_DIR}/bin/sign_update" --ed-key-file - "${DMG_PATH}")"
+          ED_SIG="$(echo "${SIGN_OUT}" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
+          LENGTH="$(echo "${SIGN_OUT}" | sed -n 's/.*length="\([0-9]*\)".*/\1/p')"
+
+          if [[ -z "${ED_SIG}" || -z "${LENGTH}" ]]; then
+            echo "Failed to parse Sparkle signature output: ${SIGN_OUT}" >&2
+            exit 1
+          fi
+
+          python3 scripts/generate_appcast.py \
+            --version "${VERSION}" \
+            --dmg-name "${DMG_NAME}" \
+            --ed-signature "${ED_SIG}" \
+            --length "${LENGTH}" \
+            --repo "${{ github.repository }}" \
+            --output dist/appcast.xml
+
+      - name: Publish GitHub Release assets
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           DMG_NAME="Allpaper_${VERSION}_arm64.dmg"
           DMG="dist/${DMG_NAME}"
           SHA="${DMG}.sha256"
+          APPCAST="dist/appcast.xml"
+
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            if [[ "${EVENT_NAME}" != "workflow_dispatch" ]] && gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -qx "${DMG_NAME}"; then
-              echo "Release asset ${DMG_NAME} already published for ${TAG}; keeping existing checksum."
-              DIGEST="$(gh release view "${TAG}" --json assets | jq -r --arg name "${DMG_NAME}" '.assets[] | select(.name == $name) | .digest // empty')"
-              if [[ "${DIGEST}" == sha256:* ]]; then
-                SHA256="${DIGEST#sha256:}"
-              else
-                SHA256="$(gh release download "${TAG}" --pattern "${DMG_NAME}.sha256" --output - | awk '{print $1}')"
-              fi
-            else
-              gh release upload "${TAG}" "${DMG}" "${SHA}" --clobber
-              SHA256="$(awk '{print $1}' "${SHA}")"
-            fi
+            gh release upload "${TAG}" "${DMG}" "${SHA}" "${APPCAST}" --clobber
           else
-            gh release create "${TAG}" "${DMG}" "${SHA}" \
+            gh release create "${TAG}" "${DMG}" "${SHA}" "${APPCAST}" \
               --title "Allpaper ${TAG}" \
               --generate-notes
-            SHA256="$(awk '{print $1}' "${SHA}")"
           fi
+
+          SHA256="$(awk '{print $1}' "${SHA}")"
           if [[ ! "${SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "Could not resolve a valid SHA256 for ${DMG_NAME}: ${SHA256}" >&2
+            echo "Invalid SHA256: ${SHA256}" >&2
             exit 1
           fi
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
   update-cask:
-    needs: release
-    if: github.repository == 'gridness/allpaper'
+    needs: build-and-publish
+    if: >-
+      always() &&
+      needs.build-and-publish.result == 'success' &&
+      github.repository == 'gridness/allpaper'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
     concurrency:
-      group: update-homebrew-cask
+      group: update-homebrew-cask-allpaper
       cancel-in-progress: false
     steps:
       - name: Check tap token
@@ -143,8 +205,8 @@ jobs:
 
       - name: Update cask
         env:
-          VERSION: ${{ needs.release.outputs.version }}
-          SHA256: ${{ needs.release.outputs.sha256 }}
+          VERSION: ${{ needs.build-and-publish.outputs.version }}
+          SHA256: ${{ needs.build-and-publish.outputs.sha256 }}
         run: |
           python3 - <<'PY'
           import os
@@ -193,7 +255,7 @@ jobs:
 
       - name: Commit and push update
         env:
-          VERSION: ${{ needs.release.outputs.version }}
+          VERSION: ${{ needs.build-and-publish.outputs.version }}
         run: |
           git add Casks/allpaper.rb
           if git diff --cached --quiet; then
