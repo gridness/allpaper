@@ -1,7 +1,7 @@
 ---
 name: allpaper
 description: Animate a static image or generate a looping wallpaper and control Allpaper on macOS. Use when the user asks to animate a wallpaper, create a looping desktop or lock-screen background, or set, pause, resume, clear, or inspect wallpapers with Allpaper.
-license: MPL-2.0
+license: LicenseRef-KPLNC-1.0
 compatibility: macOS 13+ on Apple Silicon with the allpaper CLI installed.
 ---
 

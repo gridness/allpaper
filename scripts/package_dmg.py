@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MPL-2.0
+# SPDX-License-Identifier: LicenseRef-KPLNC-1.0
 
 import argparse
 import hashlib

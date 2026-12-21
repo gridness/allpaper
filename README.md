@@ -98,4 +98,4 @@ Use the same test bundle for all six pairs. The report checks the recorded app a
 
 ## License
 
-Allpaper is licensed under the Mozilla Public License 2.0. [License text](LICENSE)
+Allpaper is licensed under the King Public License No Claude 1.0 (KPLNC-1.0). [License text](LICENSE)

@@ -30,7 +30,7 @@ Native Swift and AVFoundation desktop and lock-screen wallpaper playback with on
 - Media: local GIF (up to 128 MiB, 10,000 frames, 16,777,216 pixels/frame), MP4, and MOV played muted at source timing.
 - Build constraint: `scripts/build_app.py` must remain CLI-only with zero Xcode GUI project requirement and ad-hoc signing. Author a valid `Allpaper.icon` bundle in the repo that `build_app.py` compiles into macOS 26+ Liquid Glass `Assets.car` via `actool` whenever full Xcode is present, and always fall back cleanly to `iconutil` generating `AppIcon.icns` (works on macOS 13–27 with Command Line Tools alone).
 - Icon product truth: at 32px in Finder or Spotlight, signal seamless living wallpaper (motion behind desktop, one continuous timeline across desktop and lock screen). Avoid loud RGB gamer / Wallpaper Engine aesthetics, generic stock mountain-landscape tiles, literal play-button clichés, tiny fake desktop UI, and overly abstract geometry that hides what the app does.
-- Distribution constraint: open-source under MPL-2.0, zero external runtime dependencies.
+- Distribution constraint: source-available under KPLNC-1.0, zero external runtime dependencies.
 - Scope constraint for icon work: app bundle icon only; menu bar retains `photo.on.rectangle.angled`.
 
 ## Brand Commitments

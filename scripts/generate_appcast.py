@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MPL-2.0
+# SPDX-License-Identifier: LicenseRef-KPLNC-1.0
 """Generate a Sparkle 2 appcast.xml for a signed Allpaper DMG release."""
 
 from __future__ import annotations
