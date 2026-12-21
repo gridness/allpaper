@@ -197,6 +197,9 @@ def run_swift_build(swift_scratch, configuration, power_benchmark=False):
     if power_benchmark:
         swift_build.extend(["-Xswiftc", "-DALLPAPER_POWER_BENCHMARK"])
     subprocess.run(swift_build, cwd=ROOT, check=True)
+    candidate = swift_scratch / "arm64-apple-macosx" / configuration
+    if (candidate / "AllpaperApp").is_file() and (candidate / "allpaper").is_file():
+        return candidate
     return Path(subprocess.check_output(
         swift_build + ["--show-bin-path"], cwd=ROOT, text=True,
     ).strip())
